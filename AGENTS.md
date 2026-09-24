@@ -40,6 +40,17 @@
 
 ## 操作要点
 
+**C/C++ 编译（绝对规则，无例外）**：任何 C/C++ 代码的编译与测试必须使用 Docker 镜像
+`cpp14-dev:latest`（C++14 工具链）执行，**禁止在 Windows 原生直接编译**（MSVC 缺 POSIX 头，
+本仓库 C 核心为 Linux/鸿蒙 NDK 目标）。标准用法：
+
+```bash
+docker run --rm -v <仓库绝对路径>:/work cpp14-dev:latest \
+  bash -c "cd /work && cmake -S . -B build-docker -DCMAKE_BUILD_TYPE=Release && cmake --build build-docker -j4"
+```
+
+（WSL 内执行；镜像内 cmake 3.28 + g++ 13.3。鸿蒙侧整包构建 assembleHap 走 NDK，不受此规则约束。）
+
 - 跨分支搬运改动前，先 `git diff <分支A> <分支B> -- <目标路径>` 确认目标文件在两分支无差异，
   再用 stash/apply 或补丁方式搬运，避免冲突。
 - `wg_tunnel` 的 LocalUnit 单测由 pre-commit 钩子强制运行（`platform-harmonyos/tests/run-local-unit-test.sh`，
