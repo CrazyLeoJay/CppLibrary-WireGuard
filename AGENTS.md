@@ -51,6 +51,24 @@ docker run --rm -v <仓库绝对路径>:/work cpp14-dev:latest \
 
 （WSL 内执行；镜像内 cmake 3.28 + g++ 13.3。鸿蒙侧整包构建 assembleHap 走 NDK，不受此规则约束。）
 
+**C/C++ 静态分析与格式化（绝对规则）**：提交前必须通过 clang-tidy 静态分析与 clang-format 格式化检查。
+
+```bash
+# 格式化（提交前必须执行，与 CLion Ctrl+Alt+L 共享 .clang-format 规范）
+clang-format -i <变更的 .h/.cpp 文件>
+
+# 静态分析（检查但不自动修改）
+clang-tidy <变更的 .cpp 文件> -- -I src/wg -I src/wg-rpc -I src/wg-controller
+```
+
+⚠️ **镜像待补装工具**：`cpp14-dev:latest` 镜像当前**缺少** `clang-format` 和 `clang-tidy`。
+需在镜像创建项目中添加以下包后重建镜像（待办，用户找镜像创建项目后新会话执行）：
+```
+apt-get install -y clang-format clang-tidy   # 或 pip install clang-format clang-tidy
+```
+补装前临时方案：格式化由 CLion Ctrl+Alt+L 手动执行（`.clang-format` 文件已在仓库根）；
+静态分析问题在 CLion IDE 中人工修复。
+
 - 跨分支搬运改动前，先 `git diff <分支A> <分支B> -- <目标路径>` 确认目标文件在两分支无差异，
   再用 stash/apply 或补丁方式搬运，避免冲突。
 - `wg_tunnel` 的 LocalUnit 单测由 pre-commit 钩子强制运行（`platform-harmonyos/tests/run-local-unit-test.sh`，
