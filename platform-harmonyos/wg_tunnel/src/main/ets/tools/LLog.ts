@@ -60,7 +60,9 @@ class LogImpl {
   }
 
   debug(tag: string, msg: ErrorParams, ...any: any[]) {
-    hilog.debug(this.domain, `${this.defaultPrefix}${tag}`, this.p2s(msg), ...any)
+    if (DEBUG_MODE) {
+      hilog.debug(this.domain, `${this.defaultPrefix}${tag}`, this.p2s(msg), ...any)
+    }
   }
 
   warn(tag: string, msg: ErrorParams, ...any: any[]) {

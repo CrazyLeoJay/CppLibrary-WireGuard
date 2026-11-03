@@ -80,7 +80,7 @@ export class VpnConnHelper {
   async startServer() {
     LLog.info(TAG, "start server")
     const vpnConfig = makeVpnConfig(this.config)
-    LLog.info(TAG, `vpnConfig: ${JSON.stringify(vpnConfig)}`)
+    LLog.debug(TAG, `vpnConfig: ${JSON.stringify(vpnConfig)}`)
 
     // 启动并创建一个 socketFd
     LLog.info(TAG, "client initVpn")
