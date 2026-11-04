@@ -151,6 +151,10 @@
     {
       "name": "wg_status_error",
       "value": "#D83931"
+    },
+    {
+      "name": "share_panel_glass_tint",
+      "value": "#F2F5F6FA"
     }
   ]
 }

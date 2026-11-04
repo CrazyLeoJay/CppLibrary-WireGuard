@@ -18,6 +18,7 @@ import { AppFilterMode, WGDBConf, WGConf, WGConfInterface, IPAddress, IPAddressA
 import BuildProfile from '../../../../BuildProfile';
 import { ShareDebugRecordInfo } from '../ability/WGShareExtAbility';
 import ShareConfigViewModel from '../view_model/ShareConfigViewModel';
+import { panelMaterial, supportsImmersiveMaterial } from '../ui/WGImmersiveMaterial';
 
 const TAG = 'ShareConfigView';
 
@@ -76,6 +77,13 @@ struct ShareConfigContent {
     .height('100%')
     .alignItems(HorizontalAlign.Center)
     .padding({ top: '16vp' })
+    // 沉浸光感（API 26+）：REGULAR 面板材质折射蒙层下的页面形成玻璃面板；
+    // 半透明 tint 叠加保证玻璃体可见并随明暗主题自适应（材质在背景色之下）。
+    // API<26 材质传 undefined 被忽略、背景保持透明，回落宿主（sheet/系统面板）底色
+    .backgroundColor(supportsImmersiveMaterial()
+      ? $r('app.color.share_panel_glass_tint')
+      : Color.Transparent)
+    .systemMaterial(panelMaterial())
   }
 
   // ===== DEBUG 分享数据区 =====

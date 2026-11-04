@@ -22,7 +22,7 @@
     },
     {
       "name": "share_tertiary_text",
-      "value": "#FF999999"
+      "value": "#FFB8B8B8"
     },
     {
       "name": "share_placeholder_text",
@@ -147,6 +147,10 @@
     {
       "name": "wg_dialog_background_color",
       "value": "#FF2C2C2E"
+    },
+    {
+      "name": "share_panel_glass_tint",
+      "value": "#F01F2024"
     }
   ]
 }

@@ -493,6 +493,9 @@ struct WGSettingView {
           detents: [SheetSize.LARGE],
           dragBar: true,
           showClose: false,
+          // sheet 容器透明化：让内容根的沉浸材质折射蒙层下的设置页（API26+），
+          // 材质在背景色之下，容器留底会盖住折射；API<26 由内容自身透明回落此底色
+          backgroundColor: Color.Transparent,
         })
       }
       .alignItems(HorizontalAlign.Start)
