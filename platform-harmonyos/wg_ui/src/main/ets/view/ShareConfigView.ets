@@ -439,6 +439,21 @@ function createMockConfigs(): WGDBConf[] {
   ];
 }
 
+/** 以应用市场链接分享假数据初始化 vm（@Preview 与调试设置「分享界面测试」预览页共用） */
+function initAppGalleryMock(vm: ShareConfigViewModel): void {
+  vm.initAsyncWithMock('com.netease.ohmail', '网易邮箱大师',
+    'https://appgallery.huawei.com/app/detail?id=com.netease.ohmail&channelId=LAUNCHERSHARE',
+    true, createMockConfigs(),
+    [{
+      utd: 'general.hyperlink',
+      title: '网易邮箱大师',
+      content: 'https://appgallery.huawei.com/app/detail?id=com.netease.ohmail&channelId=LAUNCHERSHARE',
+      uri: 'store://appgallery.huawei.com/app/detail?id=com.netease.ohmail',
+      description: '',
+      label: '应用市场',
+    } as ShareDebugRecordInfo]);
+}
+
 // --- Preview 1: 应用市场链接分享（抓取图标） ---
 
 @Preview
@@ -447,17 +462,7 @@ struct ShareConfigViewPreviewAppGallery {
   @Local vm: ShareConfigViewModel = new ShareConfigViewModel();
 
   aboutToAppear(): void {
-    this.vm.initAsyncWithMock('com.netease.ohmail', '网易邮箱大师',
-      'https://appgallery.huawei.com/app/detail?id=com.netease.ohmail&channelId=LAUNCHERSHARE',
-      true, createMockConfigs(),
-      [{
-        utd: 'general.hyperlink',
-        title: '网易邮箱大师',
-        content: 'https://appgallery.huawei.com/app/detail?id=com.netease.ohmail&channelId=LAUNCHERSHARE',
-        uri: 'store://appgallery.huawei.com/app/detail?id=com.netease.ohmail',
-        description: '',
-        label: '应用市场',
-      } as ShareDebugRecordInfo]);
+    initAppGalleryMock(this.vm);
   }
 
   build() {
@@ -486,5 +491,33 @@ struct ShareConfigViewPreviewApk {
 
   build() {
     ShareConfigContent({ vm: this.vm })
+  }
+}
+
+// ===== 调试设置「分享界面测试」预览页 =====
+// 模拟器无法调起系统分享面板，此页以应用市场链接假数据直接渲染 ShareConfigContent，
+// 供模拟器/真机调整分享界面UI（previewMode：确认添加被拦截，不写真实配置库）。
+
+@Builder
+function WGSharePreviewViewPage() {
+  WGSharePreviewView();
+}
+
+@Preview
+@ComponentV2
+struct WGSharePreviewView {
+  @Local vm: ShareConfigViewModel = new ShareConfigViewModel();
+
+  aboutToAppear(): void {
+    initAppGalleryMock(this.vm);
+  }
+
+  build() {
+    NavDestination() {
+      ShareConfigContent({ vm: this.vm })
+    }
+    .title('分享界面测试')
+    // 与设置页二级页一致的灰底衬托卡片（深浅色自适应）
+    .backgroundColor($r('sys.color.background_secondary'))
   }
 }

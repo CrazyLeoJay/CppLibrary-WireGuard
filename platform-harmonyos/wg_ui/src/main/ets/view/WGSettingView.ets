@@ -453,12 +453,12 @@ struct WGSettingView {
           .color($r('app.color.wg_divider_color'))
           .strokeWidth(1)
 
-        // 分享界面测试：模拟器无法调起系统分享面板，真机用此入口+测试链接验证分享接收流程
+        // 分享界面测试：模拟器无法调起系统分享面板，以假数据预览分享界面供调整UI
         Row() {
           Column({ space: '2vp' }) {
             Text('分享界面测试')
               .fontSize('16fp')
-            Text('以应用市场链接为测试数据调起系统分享面板')
+            Text('以应用市场链接假数据预览分享界面，调整UI用')
               .fontSize('12fp')
               .fontColor($r('sys.color.font_tertiary'))
           }
@@ -470,7 +470,7 @@ struct WGSettingView {
         }
         .width('100%')
         .onClick(() => {
-          this.vm.testSharePanel(this.getUIContext());
+          this.vm.openShareUiPreview();
         })
       }
       .alignItems(HorizontalAlign.Start)

@@ -56,6 +56,12 @@ export default class ShareConfigViewModel {
   private session: UIExtensionContentSession | undefined = undefined;
 
   /**
+   * 预览模式（调试设置「分享界面测试」入口）：假数据渲染仅供调整UI，
+   * confirmAdd 不执行真实添加（防止假配置按 index 覆盖真实库配置）
+   */
+  previewMode: boolean = false;
+
+  /**
    * 异步初始化（@Entry 页面入口调用，传入 SharedLocalStorage）
    * 先渲染界面（isLoading=true），再异步绑定 Storage + 加载配置
    */
@@ -91,6 +97,7 @@ export default class ShareConfigViewModel {
     }
     this.developerMode = true;
     this.isLoading = false;
+    this.previewMode = true;
   }
 
   /**
@@ -326,6 +333,11 @@ export default class ShareConfigViewModel {
    * 确认添加包名到选中的配置
    */
   confirmAdd(): void {
+    if (this.previewMode) {
+      // 预览模式仅用于调整UI，配置列表为假数据，禁止按 index 写真实库
+      this.showPromptMessage('预览模式：仅展示界面，不执行添加');
+      return;
+    }
     if (this.selectedIndex < 0 || this.selectedIndex >= this.configs.length) {
       this.showPromptMessage('请先选择一个配置');
       return;
