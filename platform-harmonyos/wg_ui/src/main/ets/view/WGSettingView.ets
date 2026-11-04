@@ -448,6 +448,30 @@ struct WGSettingView {
           // 点击整行切换开发者模式
           this.vm.toggleDeveloperMode();
         })
+
+        Divider()
+          .color($r('app.color.wg_divider_color'))
+          .strokeWidth(1)
+
+        // 分享界面测试：模拟器无法调起系统分享面板，真机用此入口+测试链接验证分享接收流程
+        Row() {
+          Column({ space: '2vp' }) {
+            Text('分享界面测试')
+              .fontSize('16fp')
+            Text('以应用市场链接为测试数据调起系统分享面板')
+              .fontSize('12fp')
+              .fontColor($r('sys.color.font_tertiary'))
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+
+          Blank()
+          SymbolGlyph($r('sys.symbol.chevron_right'))
+        }
+        .width('100%')
+        .onClick(() => {
+          this.vm.testSharePanel(this.getUIContext());
+        })
       }
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)

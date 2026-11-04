@@ -37,6 +37,8 @@ const email = "crazyleojay@163.com"
 const OPEN_SOURCE_NOTICE = "https://raw.githubusercontent.com/CrazyLeoJay/CppLibrary-WireGuard/refs/heads/master/NOTICE"
 const WG_VPN_HOME = "http://www.leojay.site/CppLibrary-WireGuard/"
 const USER_GUIDE = "http://www.leojay.site/CppLibrary-WireGuard/wg-vpn/docs/#/%E4%BD%BF%E7%94%A8%E6%8C%87%E5%8D%97"
+/** 分享界面测试数据：应用市场链接（LAUNCHERSHARE 渠道，与真机桌面分享应用的链接形态一致） */
+const TEST_SHARE_APP_GALLERY_URL = "https://appgallery.huawei.com/app/detail?id=com.netease.ohmail&channelId=LAUNCHERSHARE"
 
 /**
  * 设置界面数据配置
@@ -120,6 +122,26 @@ export default class WGSettingViewModel {
       : AppFilterMode.EXCLUDED;
     WGSettingsPrefs.setDefaultFilterMode(this.defaultFilterMode);
     LLog.info(TAG, `默认过滤模式切换为: ${this.defaultFilterMode === AppFilterMode.INCLUDED ? '白名单' : '黑名单'}`);
+  }
+
+  /**
+   * 分享界面测试（仅debug调试设置入口）：以应用市场链接为测试数据调起系统分享面板。
+   * 分享面板在模拟器中无法测试；真机上面板中选中本应用即走完整分享接收流程
+   * （WGShareExtAbility → general.hyperlink → AppGalleryShareParser）。
+   */
+  testSharePanel(context: UIContext): void {
+    (context.getHostContext() as common.UIAbilityContext).startAbility({
+      action: 'ohos.want.action.sendData',
+      type: 'general.hyperlink',
+      parameters: {
+        'ohos.extra.param.key.content': TEST_SHARE_APP_GALLERY_URL,
+      } as Record<string, Object>,
+    })
+      .then((): void => LLog.info(TAG, '分享测试: 分享面板调起成功'))
+      .catch((err: BusinessError) => {
+        LLog.error(TAG, `分享测试: 分享面板调起失败 ${err.code}: ${err.message}`);
+        context.getPromptAction().showToast({ message: '分享面板调起失败' });
+      });
   }
 
   clickToWireGuardWebSite(context: UIContext) {
