@@ -397,7 +397,11 @@ struct WGSettingView {
   /** 分享界面半模态预览 sheet 主体（应用市场链接假数据渲染真实分享组件） */
   @Builder
   sharePreviewSheetBuilder() {
-    ShareConfigPreviewSheet()
+    ShareConfigPreviewSheet({
+      onPreviewClose: (): void => {
+        this.showSharePreviewSheet = false;
+      },
+    })
   }
 
   /**

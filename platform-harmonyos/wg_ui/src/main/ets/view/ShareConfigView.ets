@@ -82,12 +82,15 @@ struct ShareConfigContent {
 
   @Builder
   buildDebugSection() {
-    Column({ space: '8vp' }) {
-      Text('DEBUG 分享数据')
-        .fontSize('12fp')
-        .fontColor($r('app.color.share_debug_accent'))
-        .fontWeight(FontWeight.Bold)
-        .width('100%')
+    // 水平内缩用外层容器 padding：卡片自身 width('100%')+margin 的边距会被
+    // 百分比布局吞掉，导致 DEBUG 面板全宽出血、与其他卡片边距不一致
+    Column() {
+      Column({ space: '8vp' }) {
+        Text('DEBUG 分享数据')
+          .fontSize('12fp')
+          .fontColor($r('app.color.share_debug_accent'))
+          .fontWeight(FontWeight.Bold)
+          .width('100%')
 
       ForEach(this.vm.debugShareInfos, (record: ShareDebugRecordInfo, index: number) => {
         Column({ space: '4vp' }) {
@@ -165,7 +168,9 @@ struct ShareConfigContent {
     .padding('16vp')
     .backgroundColor($r('app.color.wg_new_card_background_color'))
     .borderRadius('16vp')
-    .margin({ left: '16vp', right: '16vp' })
+    }
+    .width('100%')
+    .padding({ left: '16vp', right: '16vp' })
   }
 
   // ===== 应用信息卡片（名称 + 包名） =====
@@ -503,9 +508,12 @@ struct ShareConfigViewPreviewApk {
 @ComponentV2
 export struct ShareConfigPreviewSheet {
   @Local vm: ShareConfigViewModel = new ShareConfigViewModel();
+  /** 预览模式关闭回调（sheet 宿主注入）：取消/关闭按钮收起半模态 */
+  @Param onPreviewClose: (() => void) | undefined = undefined;
 
   aboutToAppear(): void {
     initAppGalleryMock(this.vm);
+    this.vm.previewDismiss = this.onPreviewClose;
   }
 
   build() {

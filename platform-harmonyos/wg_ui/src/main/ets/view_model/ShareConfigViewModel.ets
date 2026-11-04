@@ -62,6 +62,12 @@ export default class ShareConfigViewModel {
   previewMode: boolean = false;
 
   /**
+   * 预览模式关闭回调（半模态 sheet 宿主注入）：取消/关闭时收起 sheet。
+   * 真实分享流程走 session 终止，不使用此回调
+   */
+  previewDismiss: (() => void) | undefined = undefined;
+
+  /**
    * 异步初始化（@Entry 页面入口调用，传入 SharedLocalStorage）
    * 先渲染界面（isLoading=true），再异步绑定 Storage + 加载配置
    */
@@ -420,6 +426,11 @@ export default class ShareConfigViewModel {
    * 关闭分享会话
    */
   closeSession(): void {
+    if (!this.session && this.previewDismiss) {
+      // 预览模式（半模态 sheet）：无分享会话，由宿主回调收起 sheet
+      this.previewDismiss();
+      return;
+    }
     if (this.session) {
       try {
         const resultCode = systemShare.ShareAbilityResultCode.CLOSE;
