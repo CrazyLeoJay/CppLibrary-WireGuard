@@ -494,18 +494,14 @@ struct ShareConfigViewPreviewApk {
   }
 }
 
-// ===== 调试设置「分享界面测试」预览页 =====
-// 模拟器无法调起系统分享面板，此页以应用市场链接假数据直接渲染 ShareConfigContent，
-// 供模拟器/真机调整分享界面UI（previewMode：确认添加被拦截，不写真实配置库）。
-
-@Builder
-function WGSharePreviewViewPage() {
-  WGSharePreviewView();
-}
+// ===== 调试设置「分享界面测试」半模态预览 =====
+// 模拟器无法调起系统分享面板，此组件作为 bindSheet 主体以应用市场链接假数据
+// 渲染 ShareConfigContent，模拟真实分享面板的底部半模态呈现供调整UI
+// （previewMode：确认添加被拦截，不写真实配置库）。
 
 @Preview
 @ComponentV2
-struct WGSharePreviewView {
+export struct ShareConfigPreviewSheet {
   @Local vm: ShareConfigViewModel = new ShareConfigViewModel();
 
   aboutToAppear(): void {
@@ -513,11 +509,11 @@ struct WGSharePreviewView {
   }
 
   build() {
-    NavDestination() {
+    Scroll() {
       ShareConfigContent({ vm: this.vm })
     }
-    .title('分享界面测试')
-    // 与设置页二级页一致的灰底衬托卡片（深浅色自适应）
-    .backgroundColor($r('sys.color.background_secondary'))
+    .scrollBar(BarState.Off)
+    .width('100%')
+    .height('100%')
   }
 }

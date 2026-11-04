@@ -122,16 +122,6 @@ export default class WGSettingViewModel {
     LLog.info(TAG, `默认过滤模式切换为: ${this.defaultFilterMode === AppFilterMode.INCLUDED ? '白名单' : '黑名单'}`);
   }
 
-  /**
-   * 分享界面测试（仅debug调试设置入口）：跳转分享界面预览页（WGSharePreviewView）。
-   * 系统分享面板在模拟器中无法调起，预览页以应用市场链接假数据直接渲染
-   * ShareConfigContent，用于模拟器/真机调整分享界面UI（不执行真实添加）。
-   */
-  openShareUiPreview(): void {
-    this.nav.pushPathByName('WGSharePreviewView', 'debug-preview');
-    LLog.info(TAG, '分享测试: 打开分享界面预览页');
-  }
-
   clickToWireGuardWebSite(context: UIContext) {
     this.openUrl(context, wireguardSite);
   }

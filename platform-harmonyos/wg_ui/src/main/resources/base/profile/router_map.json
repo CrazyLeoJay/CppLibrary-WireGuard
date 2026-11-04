@@ -19,11 +19,6 @@
       "name": "WGSettingView",
       "pageSourceFile": "src/main/ets/view/WGSettingView.ets",
       "buildFunction": "WGSettingViewNavDestPage"
-    },
-    {
-      "name": "WGSharePreviewView",
-      "pageSourceFile": "src/main/ets/view/ShareConfigView.ets",
-      "buildFunction": "WGSharePreviewViewPage"
     }
   ]
 }

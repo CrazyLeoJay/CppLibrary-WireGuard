@@ -15,6 +15,7 @@
  */
 import { LLog, AppFilterMode, networkResidueState } from 'wg_tunnel';
 import WGSettingViewModel from '../view_model/WGOfMeViewModel';
+import { ShareConfigPreviewSheet } from './ShareConfigView';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { ComponentContent, promptAction } from '@kit.ArkUI';
 import BuildProfile from '../../../../BuildProfile';
@@ -78,6 +79,8 @@ struct WGSettingView {
   @Param @Require vm: WGSettingViewModel;
   @Local showHide: boolean = false;
   @Local showHideClickCount: number = 0;
+  /** 分享界面半模态预览开关（调试设置「分享界面测试」，模拟真实分享面板形态） */
+  @Local showSharePreviewSheet: boolean = false;
   maxClick = 10 - 1;
 
   aboutToAppear(): void {
@@ -391,6 +394,12 @@ struct WGSettingView {
     .settingCardStyle()
   }
 
+  /** 分享界面半模态预览 sheet 主体（应用市场链接假数据渲染真实分享组件） */
+  @Builder
+  sharePreviewSheetBuilder() {
+    ShareConfigPreviewSheet()
+  }
+
   /**
    * 调试设置（仅 debug 构建显示）：聚合调试期开关——
    * 付费功能启用（模拟免费版验证付费隔离）与开发者模式
@@ -455,12 +464,12 @@ struct WGSettingView {
           .color($r('app.color.wg_divider_color'))
           .strokeWidth(1)
 
-        // 分享界面测试：模拟器无法调起系统分享面板，以假数据预览分享界面供调整UI
+        // 分享界面测试：模拟器无法调起系统分享面板，以半模态 sheet 模拟真实分享面板形态
         Row() {
           Column({ space: '2vp' }) {
             Text('分享界面测试')
               .fontSize('16fp')
-            Text('以应用市场链接假数据预览分享界面，调整UI用')
+            Text('以应用市场链接假数据半模态预览分享界面，调整UI用')
               .fontSize('12fp')
               .fontColor($r('sys.color.font_tertiary'))
           }
@@ -472,7 +481,14 @@ struct WGSettingView {
         }
         .width('100%')
         .onClick(() => {
-          this.vm.openShareUiPreview();
+          this.showSharePreviewSheet = true;
+        })
+        // 半模态呈现：底部升起+蒙层压暗+可拖拽档位（MEDIUM 半屏↔LARGE 近全屏），
+        // dragBar 模拟系统分享面板顶部拖拽条，无关闭按钮（点蒙层/下拉关闭）
+        .bindSheet($$this.showSharePreviewSheet, this.sharePreviewSheetBuilder(), {
+          detents: [SheetSize.MEDIUM, SheetSize.LARGE],
+          dragBar: true,
+          showClose: false,
         })
       }
       .alignItems(HorizontalAlign.Start)
