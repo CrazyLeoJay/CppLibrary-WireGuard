@@ -101,7 +101,7 @@ export default class ShareConfigViewModel {
     if (configs.length === 1) {
       this.onConfigSelected(0);
     }
-    this.developerMode = true;
+    // developerMode 不再强制开启：DEBUG 区随应用内「开发者模式」开关显隐
     this.isLoading = false;
     this.previewMode = true;
   }

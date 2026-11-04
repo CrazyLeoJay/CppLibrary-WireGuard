@@ -17,6 +17,7 @@
 import { preferences } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
 import { LLog } from '../tools/LLog';
+import BuildProfile from '../../../../BuildProfile';
 
 const TAG = 'WGSettingsPrefs';
 const PREFS_NAME = 'wg_settings';
@@ -29,7 +30,8 @@ export interface SettingsKeys {
 }
 
 const KEYS: Record<string, preferences.ValueType> = {
-  'developer_mode': false as preferences.ValueType,
+  // 开发者模式默认值与构建模式一致（debug 默认开、release 默认关），用户切换后持久化覆盖
+  'developer_mode': BuildProfile.DEBUG as preferences.ValueType,
   'default_filter_mode': 1 as preferences.ValueType, // 默认黑名单
   'custom_features_enabled': true as preferences.ValueType, // 默认启用
 };
@@ -63,13 +65,13 @@ class WGSettingsPrefsImpl {
   }
 
   /**
-   * 获取开发者模式开关
+   * 获取开发者模式开关（默认值与 BuildProfile.DEBUG 一致：debug 构建默认开）
    */
   getDeveloperMode(): boolean {
     if (!this.prefs) {
-      return false;
+      return BuildProfile.DEBUG;
     }
-    return this.prefs.getSync('developer_mode', false) as boolean;
+    return this.prefs.getSync('developer_mode', BuildProfile.DEBUG) as boolean;
   }
 
   /**

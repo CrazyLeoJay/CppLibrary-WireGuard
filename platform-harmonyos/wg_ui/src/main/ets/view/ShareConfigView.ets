@@ -468,6 +468,8 @@ struct ShareConfigViewPreviewAppGallery {
 
   aboutToAppear(): void {
     initAppGalleryMock(this.vm);
+    // 预览器夹具强制开启开发者模式以展示 DEBUG 区（运行时随设置开关显隐）
+    this.vm.developerMode = true;
   }
 
   build() {
@@ -492,6 +494,8 @@ struct ShareConfigViewPreviewApk {
         description: '',
         label: '16.94 MB - base.apk',
       } as ShareDebugRecordInfo]);
+    // 预览器夹具强制开启开发者模式以展示 DEBUG 区（运行时随设置开关显隐）
+    this.vm.developerMode = true;
   }
 
   build() {
