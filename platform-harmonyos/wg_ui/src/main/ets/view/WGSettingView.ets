@@ -483,10 +483,10 @@ struct WGSettingView {
         .onClick(() => {
           this.showSharePreviewSheet = true;
         })
-        // 半模态呈现：底部升起+蒙层压暗+可拖拽档位（MEDIUM 半屏↔LARGE 近全屏），
+        // 半模态呈现：底部升起+蒙层压暗，近全屏高度（SheetSize.LARGE），
         // dragBar 模拟系统分享面板顶部拖拽条，无关闭按钮（点蒙层/下拉关闭）
         .bindSheet($$this.showSharePreviewSheet, this.sharePreviewSheetBuilder(), {
-          detents: [SheetSize.MEDIUM, SheetSize.LARGE],
+          detents: [SheetSize.LARGE],
           dragBar: true,
           showClose: false,
         })
