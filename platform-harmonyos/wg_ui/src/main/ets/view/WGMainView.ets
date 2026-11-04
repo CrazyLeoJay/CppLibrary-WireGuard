@@ -100,7 +100,9 @@ export struct WGMainViewNavDest {
       WGMainView({ vm: this.vm });
     }
     .onReady((info) => {
-      if (info.pathInfo instanceof NavPathStack) {
+      // pathInfo 是 NavPathInfo（含路由名/参数），真实栈在 pathStack；
+      // 误判 pathInfo 会导致 vm.nav 保持游离栈（当前靠 Index 注入兜底才可用）
+      if (info.pathStack instanceof NavPathStack) {
         this.vm.nav = info.pathStack
       }
     })

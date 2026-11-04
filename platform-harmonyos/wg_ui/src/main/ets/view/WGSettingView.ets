@@ -55,7 +55,9 @@ struct WGSettingViewNavDest {
       WGSettingView({ vm: this.vm })
     }
     .onReady((info) => {
-      if (info.pathInfo instanceof NavPathStack) {
+      // pathInfo 是 NavPathInfo（含路由名/参数），真实栈在 pathStack；
+      // 误判 pathInfo 会导致 vm.nav 保持构造默认的游离栈，push 静默失效
+      if (info.pathStack instanceof NavPathStack) {
         this.vm.nav = info.pathStack
       }
     })
