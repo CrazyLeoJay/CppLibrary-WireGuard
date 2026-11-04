@@ -151,6 +151,18 @@
     {
       "name": "share_panel_glass_tint",
       "value": "#F01F2024"
+    },
+    {
+      "name": "wg_card_glass_tint",
+      "value": "#E626262B"
+    },
+    {
+      "name": "wg_new_card_glass_tint",
+      "value": "#E67E4E39"
+    },
+    {
+      "name": "wg_dialog_glass_tint",
+      "value": "#F22C2C2E"
     }
   ]
 }

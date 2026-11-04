@@ -21,14 +21,17 @@ import { LLog } from 'wg_tunnel/src/main/ets/tools/LLog';
 import { WireGuardNav } from '../model/WireGuardNav';
 import { QRCodeNewConfig, QRCodeNewConfig as QRCodeNewParams, QRCodeNewWGConfDialog } from './QRCodeNewWGConfDialog';
 import { WGConf, WireGuard, vpnRunStatusState, VpnRunPhase, StreamLogMessage, VpnEventTag } from 'wg_tunnel';
-import { floatingMaterial, supportsImmersiveMaterial } from '../ui/WGImmersiveMaterial';
+import { cardMaterial, floatingMaterial, supportsImmersiveMaterial } from '../ui/WGImmersiveMaterial';
 
 const TAG = "WG主页";
 
-/** 鸿蒙7内嵌卡片行：系统卡片底色（深浅色自适应）+ 系统圆角档 + 行间距 */
+/** 鸿蒙7内嵌卡片行：沉浸光感玻璃卡（API26+）+ 系统圆角档 + 行间距；<26 回落系统卡片底色 */
 @Extend(ListItem)
 function mainRowCardStyle() {
-  .backgroundColor($r('sys.color.comp_background_primary'))
+  .backgroundColor(supportsImmersiveMaterial()
+    ? $r('app.color.wg_card_glass_tint')
+    : $r('sys.color.comp_background_primary'))
+  .systemMaterial(cardMaterial())
   .borderRadius($r('sys.float.corner_radius_level4'))
   .margin({ bottom: '8vp' })
 }

@@ -105,10 +105,11 @@ export struct QRCodeNewWGConfDialog {
       }
     }
     .width('80%')
-    // 沉浸光感（API 26+）：材质层级在背景色之下，启用时必须透明化背景，
-    // 否则纯色盖住材质；旧系统传undefined自动忽略，回落原背景色
+    // 沉浸光感（API 26+）：材质层级在背景色之下；用 95% 半透明 tint 叠加而非纯透明——
+    // 模拟器不渲染材质模糊，纯透明会退化成"身后文字清晰透出"，tint 保证两端观感；
+    // 旧系统传undefined自动忽略，回落原不透明背景色
     .backgroundColor(supportsImmersiveMaterial()
-      ? Color.Transparent : $r('app.color.wg_dialog_background_color'))
+      ? $r('app.color.wg_dialog_glass_tint') : $r('app.color.wg_dialog_background_color'))
     .systemMaterial(dialogMaterial())
     .padding('16vp')
     .borderRadius($r('sys.float.corner_radius_level7'))

@@ -27,6 +27,7 @@ import {
   dnsModeDesc,
   AppFilterMode
 } from 'wg_tunnel';
+import { cardMaterial, supportsImmersiveMaterial } from '../ui/WGImmersiveMaterial';
 import { WireGuard } from 'wg_tunnel/src/main/ets/model/WGHelper';
 import { LLog } from 'wg_tunnel/src/main/ets/tools/LLog';
 import WGConfigPreViewParams from '../entity/WGConfigPreViewParams';
@@ -169,7 +170,11 @@ export default struct WGConfigPreView {
 
 @Styles
 function cardBackgroundStyle() {
-  .backgroundColor($r('app.color.wg_new_card_background_color'))
+  // 沉浸光感（API 26+）：品牌米色玻璃卡；<26 回落不透明米色（材质在背景色之下）
+  .backgroundColor(supportsImmersiveMaterial()
+    ? $r('app.color.wg_new_card_glass_tint')
+    : $r('app.color.wg_new_card_background_color'))
+  .systemMaterial(cardMaterial())
   .borderRadius('16vp')
   .padding('16vp')
   .margin({ left: '16vp', right: '16vp' })

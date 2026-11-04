@@ -22,6 +22,7 @@ import PeerEditConfig from 'wg_tunnel/src/main/ets/model/entity/PeerEditConfig';
 import WGEditConfigParams from '../entity/WGEditConfigParams';
 import { LLog, DnsResolveMode, DnsScope, AppFilterMode, WGSettingsPrefs, AppFilterItem } from 'wg_tunnel';
 import { pasteboard } from '@kit.BasicServicesKit';
+import { cardMaterial, supportsImmersiveMaterial } from '../ui/WGImmersiveMaterial';
 
 const TAG = "编辑界面";
 
@@ -67,7 +68,11 @@ export struct WGEditConfigViewNavDest {
 
 @Styles
 function cardBackgroundStyle() {
-  .backgroundColor($r('app.color.wg_new_card_background_color'))
+  // 沉浸光感（API 26+）：品牌米色玻璃卡；<26 回落不透明米色（材质在背景色之下）
+  .backgroundColor(supportsImmersiveMaterial()
+    ? $r('app.color.wg_new_card_glass_tint')
+    : $r('app.color.wg_new_card_background_color'))
+  .systemMaterial(cardMaterial())
   .borderRadius('16vp')
   .padding('16vp')
   .margin({ left: '16vp', right: '16vp' })

@@ -16,6 +16,7 @@
 import { LLog, AppFilterMode, networkResidueState } from 'wg_tunnel';
 import WGSettingViewModel from '../view_model/WGOfMeViewModel';
 import { ShareConfigPreviewSheet } from './ShareConfigView';
+import { cardMaterial, dialogMaterial, supportsImmersiveMaterial } from '../ui/WGImmersiveMaterial';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { ComponentContent, promptAction } from '@kit.ArkUI';
 import BuildProfile from '../../../../BuildProfile';
@@ -662,6 +663,13 @@ struct WechatQRCodeDialogContent {
     }
     .padding('24vp')
     .alignItems(HorizontalAlign.Center)
+    // 沉浸光感（API 26+）：ULTRA_THICK 材质 + 95% 半透明 tint 叠加——
+    // 模拟器不渲染材质模糊，纯透明会退化成"身后文字清晰透出"，tint 保证两端观感
+    // <26 材质传 undefined 被忽略，回落不透明弹窗底色
+    .backgroundColor(supportsImmersiveMaterial()
+      ? $r('app.color.wg_dialog_glass_tint')
+      : $r('app.color.wg_dialog_background_color'))
+    .systemMaterial(dialogMaterial())
   }
 }
 
@@ -680,17 +688,23 @@ function listStyle() {
   // .height('100%')
 }
 
-/** 鸿蒙7内嵌卡片：独立功能行（系统卡片底色深浅色自适应 + 系统圆角档） */
+/** 鸿蒙7内嵌卡片：独立功能行（沉浸光感玻璃卡 API26+；<26 回落系统卡片底色） */
 @Extend(ListItem)
 function settingCardStyle() {
-  .backgroundColor($r('sys.color.comp_background_primary'))
+  .backgroundColor(supportsImmersiveMaterial()
+    ? $r('app.color.wg_card_glass_tint')
+    : $r('sys.color.comp_background_primary'))
+  .systemMaterial(cardMaterial())
   .borderRadius($r('sys.float.corner_radius_level4'))
 }
 
-/** 鸿蒙7内嵌卡片：分组容器 */
+/** 鸿蒙7内嵌卡片：分组容器（沉浸光感玻璃卡 API26+；<26 回落系统卡片底色） */
 @Extend(ListItemGroup)
 function settingGroupCardStyle() {
-  .backgroundColor($r('sys.color.comp_background_primary'))
+  .backgroundColor(supportsImmersiveMaterial()
+    ? $r('app.color.wg_card_glass_tint')
+    : $r('sys.color.comp_background_primary'))
+  .systemMaterial(cardMaterial())
   .borderRadius($r('sys.float.corner_radius_level4'))
 }
 
