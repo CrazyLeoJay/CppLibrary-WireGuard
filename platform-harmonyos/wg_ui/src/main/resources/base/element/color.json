@@ -167,6 +167,10 @@
     {
       "name": "wg_dialog_glass_tint",
       "value": "#F2FFFFFF"
+    },
+    {
+      "name": "share_btn_confirm_text",
+      "value": "#FFFFFFFF"
     }
   ]
 }

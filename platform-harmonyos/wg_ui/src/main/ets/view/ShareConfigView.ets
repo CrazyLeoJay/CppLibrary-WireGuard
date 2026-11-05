@@ -319,7 +319,8 @@ struct ShareConfigContent {
           Button('确认添加')
             .type(ButtonType.Normal)
             .backgroundColor($r('app.color.wg_new_card_item_select_color'))
-            .fontColor($r('app.color.share_primary_text'))
+            // 底色深蓝明暗两模式恒同值，文字须恒亮色（浅色模式下用自适应深色文字不可读）
+            .fontColor($r('app.color.share_btn_confirm_text'))
             .borderRadius('20vp')
             .height('40vp')
             .layoutWeight(1)
