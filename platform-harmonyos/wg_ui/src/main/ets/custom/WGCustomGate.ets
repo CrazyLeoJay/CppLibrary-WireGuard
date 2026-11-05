@@ -57,6 +57,15 @@ export function setCustomFeaturesEnabled(enabled: boolean): void {
   WGSettingsPrefs.setCustomFeaturesEnabled(enabled);
 }
 
+/**
+ * 是否装配了定制模块（wg_custom 模块加载时向注册表注册，与付费开关状态无关）。
+ * 开源（open-core）构建不含定制模块 → 恒 false：调试设置「启用付费功能」开关
+ * 在无定制能力的构建中不展示（开关只有定制分支构建才有意义）。
+ */
+export function hasCustomFeatures(): boolean {
+  return lifecycleHooks.length > 0 || settingsSections.length > 0 || windowContentBuilder !== undefined;
+}
+
 // ==================== 应用生命周期钩子 ====================
 
 /**

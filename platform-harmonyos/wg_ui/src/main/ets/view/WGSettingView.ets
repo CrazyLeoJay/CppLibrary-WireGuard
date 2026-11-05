@@ -24,6 +24,7 @@ import {
   CustomSectionArg,
   CustomSettingsSection,
   getCustomSettingsSections,
+  hasCustomFeatures,
 } from '../custom/WGCustomGate';
 
 const TAG = "设置界面"
@@ -82,9 +83,12 @@ struct WGSettingView {
   @Local showHideClickCount: number = 0;
   /** 分享界面半模态预览开关（调试设置「分享界面测试」，模拟真实分享面板形态） */
   @Local showSharePreviewSheet: boolean = false;
+  /** 是否装配了定制模块（open-core 恒 false：隐藏「启用付费功能」开关） */
+  @Local customFeaturesPresent: boolean = false;
   maxClick = 10 - 1;
 
   aboutToAppear(): void {
+    this.customFeaturesPresent = hasCustomFeatures();
     this.vm.loadData(this.getUIContext());
     this.vm.refreshNetworkStatus();
     this.vm.startNetworkStatusWatch();
@@ -407,7 +411,7 @@ struct WGSettingView {
 
   /**
    * 调试设置（仅 debug 构建显示）：聚合调试期开关——
-   * 付费功能启用（模拟免费版验证付费隔离）与开发者模式
+   * 付费功能启用（仅装配了定制模块的构建显示）与开发者模式
    */
   @LocalBuilder
   buildDebugSettings() {
@@ -416,31 +420,35 @@ struct WGSettingView {
         Text('调试设置')
           .defaultTagTitleStyle()
 
-        Row() {
-          Column({ space: '2vp' }) {
-            Text('启用付费功能')
-              .fontSize('16fp')
-            Text('关闭后模拟免费版：定制区块隐藏、悬浮球等功能即时停用')
-              .fontSize('12fp')
-              .fontColor($r('sys.color.font_tertiary'))
+        // 启用付费功能：定制能力只在定制分支构建（wg_custom 装配）才存在，
+        // open-core 注册表恒空 → 开关无意义，不展示
+        if (this.customFeaturesPresent) {
+          Row() {
+            Column({ space: '2vp' }) {
+              Text('启用付费功能')
+                .fontSize('16fp')
+              Text('关闭后模拟免费版：定制区块隐藏、悬浮球等功能即时停用')
+                .fontSize('12fp')
+                .fontColor($r('sys.color.font_tertiary'))
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+
+            Blank()
+            Toggle({ type: ToggleType.Switch, isOn: this.vm.customFeaturesEnabled })
+              .selectedColor($r('app.color.wg_theme_primary'))
+              // 点击统一由整行onClick处理（防双触发）
+              .hitTestBehavior(HitTestMode.None)
           }
-          .alignItems(HorizontalAlign.Start)
-          .layoutWeight(1)
+          .width('100%')
+          .onClick(() => {
+            this.vm.toggleCustomFeatures();
+          })
 
-          Blank()
-          Toggle({ type: ToggleType.Switch, isOn: this.vm.customFeaturesEnabled })
-            .selectedColor($r('app.color.wg_theme_primary'))
-            // 点击统一由整行onClick处理（防双触发）
-            .hitTestBehavior(HitTestMode.None)
+          Divider()
+            .color($r('app.color.wg_divider_color'))
+            .strokeWidth(1)
         }
-        .width('100%')
-        .onClick(() => {
-          this.vm.toggleCustomFeatures();
-        })
-
-        Divider()
-          .color($r('app.color.wg_divider_color'))
-          .strokeWidth(1)
 
         Row() {
           Column({ space: '2vp' }) {
