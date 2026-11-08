@@ -46,7 +46,8 @@ interface WgDeleteFx {
 
 /**
  * 删除消散粒子：一次性爆发——count为总量、高emitRate在约0.2s内全部射出，
- * lifetime 500±200ms 自然消亡；颜色在删除红与中性灰间随机插值，深浅色均可读
+ * lifetime 500±200ms 自然消亡；颜色在删除红与中性灰间随机插值，深浅色均可读。
+ * 粒子密度调优：count 72→180、emitRate 360→900（爆发窗口仍约0.2s）
  */
 function buildDeleteDissolveParticle(): ParticleOptions<ParticleType, ParticleUpdater,
   ParticleUpdater, ParticleUpdater, ParticleUpdater, ParticleUpdater, ParticleUpdater>[] {
@@ -55,11 +56,11 @@ function buildDeleteDissolveParticle(): ParticleOptions<ParticleType, ParticleUp
       particle: {
         type: ParticleType.POINT,
         config: { radius: 4 },
-        count: 72,
+        count: 180,
         lifetime: 500,
         lifetimeRange: 200
       },
-      emitRate: 360,
+      emitRate: 900,
       shape: ParticleEmitterShape.RECTANGLE,
       position: ['50%', '50%'],
       size: ['100%', '100%']
