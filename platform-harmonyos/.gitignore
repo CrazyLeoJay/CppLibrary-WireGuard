@@ -13,3 +13,4 @@ oh_modules/
 .idea/*
 !/.idea/fileTemplates/
 .cache
+.test-cache/
