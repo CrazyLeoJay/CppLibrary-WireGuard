@@ -14,6 +14,14 @@
  * limitations under the License.
  */
 import { dialogMaterial, supportsImmersiveMaterial } from '../ui/WGImmersiveMaterial';
+import { ComponentContent, promptAction } from '@kit.ArkUI';
+import { common } from '@kit.AbilityKit';
+import { BusinessError } from '@kit.BasicServicesKit';
+import { UIContext } from '@ohos.arkui.UIContext';
+import { LLog } from 'wg_tunnel';
+import { ReviewGuide } from '../model/ReviewGuideManager';
+
+const TAG = '好评引导';
 
 /**
  * 好评引导轻询问弹窗参数（ComponentContent + wrapBuilder 单对象参数规范）
@@ -21,6 +29,42 @@ import { dialogMaterial, supportsImmersiveMaterial } from '../ui/WGImmersiveMate
 export interface ReviewAskDialogParams {
   onDecline: () => void;
   onAccept: () => void;
+}
+
+/**
+ * 弹出好评引导轻询问弹窗（全局可用，不依赖具体页面）：
+ * 先占一次询问配额并记录时刻；「暂不」计拒绝降频（满2次永不再问），
+ * 「去评价」才拉系统应用内评论弹窗（不无谓消耗系统侧评论配额）。
+ * 主页连接成功沿与设置页调试入口（模拟连接成功）共用此入口。
+ */
+export function openReviewAskDialog(ui: UIContext): void {
+  ReviewGuide.markAsked();
+  const contentNode = new ComponentContent(ui, wrapBuilder(buildReviewAskDialog), {
+    onDecline: (): void => {
+      ReviewGuide.markDeclined();
+    },
+    onAccept: (): void => {
+      const abilityContext = ui.getHostContext() as common.UIAbilityContext;
+      ReviewGuide.requestComment(abilityContext, ui)
+        .catch((e: BusinessError): void => {
+          LLog.warn(TAG, { error: e, message: '应用内评论请求失败' });
+        });
+    },
+  } as ReviewAskDialogParams);
+  ui.getPromptAction()
+    .openCustomDialogWithController(contentNode, new promptAction.DialogController(), {
+      alignment: DialogAlignment.Center,
+      autoCancel: true,
+      onDidDisappear: () => {
+        contentNode.dispose();
+      }
+    })
+    .then((): void => {
+      LLog.info(TAG, '好评引导轻询问弹窗已弹出');
+    })
+    .catch((e: BusinessError): void => {
+      LLog.warn(TAG, e);
+    });
 }
 
 @Builder
@@ -84,5 +128,25 @@ export struct ReviewAskDialogContent {
       ? $r('app.color.wg_dialog_glass_tint') : $r('app.color.wg_dialog_background_color'))
     .systemMaterial(dialogMaterial())
     .borderRadius($r('sys.float.corner_radius_level7'))
+  }
+}
+
+/** 预览器直接查看轻询问弹窗UI（不依赖真机/系统评论服务） */
+@Preview
+@ComponentV2
+struct ReviewAskDialogContentPreview {
+  build() {
+    Column() {
+      ReviewAskDialogContent({
+        onDecline: (): void => {
+        },
+        onAccept: (): void => {
+        },
+      })
+    }
+    .width('100%')
+    .height('100%')
+    .justifyContent(FlexAlign.Center)
+    .backgroundColor($r('sys.color.background_secondary'))
   }
 }

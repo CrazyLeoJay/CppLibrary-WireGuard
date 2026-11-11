@@ -21,6 +21,8 @@ import fs from '@ohos.file.fs';
 import { zlib } from '@kit.BasicServicesKit';
 import { fileUri, picker } from '@kit.CoreFileKit';
 import { ReviewGuide } from '../model/ReviewGuideManager';
+import { REVIEW_MIN_CONNECTS } from '../model/ReviewAskPolicy';
+import { openReviewAskDialog } from '../view/ReviewAskDialogContent';
 import {
   dispatchFeaturesEnabledChanged,
   isCustomFeaturesEnabled,
@@ -160,6 +162,27 @@ export default class WGSettingViewModel {
     ReviewGuide.requestComment(abilityContext, context)
       .catch((e: BusinessError): void => {
         LLog.error(TAG, { error: e, message: '应用内评论请求失败' });
+      });
+  }
+
+  /**
+   * 调试：模拟一次VPN连接成功（不真实连接）——连接计数+1并按门槛判断，
+   * 满足则当场弹轻询问（免真机连满3次即可验证全流程），未满足toast当前进度
+   */
+  simulateReviewConnect(context: UIContext): void {
+    ReviewGuide.onVpnConnected()
+      .then((shouldAsk: boolean): void => {
+        if (shouldAsk) {
+          openReviewAskDialog(context);
+        } else {
+          context.getPromptAction().showToast({
+            message: `门槛未满足：连接${WGSettingsPrefs.getReviewConnectCount()}次（需${REVIEW_MIN_CONNECTS}）`
+              + `/询问${WGSettingsPrefs.getReviewAskCount()}次/拒绝${WGSettingsPrefs.getReviewDeclineCount()}次`,
+          });
+        }
+      })
+      .catch((e: BusinessError): void => {
+        LLog.error(TAG, { error: e, message: '模拟连接成功失败' });
       });
   }
 
