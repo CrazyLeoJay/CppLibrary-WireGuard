@@ -8,6 +8,7 @@ build_wsl
 *.tmp.conf
 spec
 .zcode
+.zcode-shots
 .cache
 .deveco
 .hvigor
