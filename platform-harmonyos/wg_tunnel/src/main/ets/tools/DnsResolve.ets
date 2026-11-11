@@ -28,25 +28,49 @@ const TAG = "DNS解析"
  *
  * @param domain 域名
  * @param wantIpv6 是否需要IPv6地址
- * @returns 解析后的IP字符串（纯IP，不带方括号）
+ * @returns 全部解析结果（纯IP，不带方括号，按系统返回顺序）
  * @throws 解析失败抛出异常
  */
-async function systemDnsResolve(domain: string, wantIpv6: boolean): Promise<string> {
+export async function systemDnsResolveAll(domain: string, wantIpv6: boolean): Promise<string[]> {
   const allAddresses = await connection.getAddressesByName(domain);
-  LLog.info(TAG, `systemDnsResolve: domain=${domain}, wantIpv6=${wantIpv6}, allResults=${JSON.stringify(allAddresses)}`)
+  LLog.info(TAG, `systemDnsResolveAll: domain=${domain}, wantIpv6=${wantIpv6}, allResults=${JSON.stringify(allAddresses)}`)
   // 按 family 过滤：1=IPv4, 2=IPv6
-  const filtered = allAddresses.filter(it => wantIpv6 ? it.family === 2 : it.family === 1);
+  const filtered = allAddresses.filter(it => wantIpv6 ? it.family === 2 : it.family === 1)
+    .map(it => it.address);
   if (!filtered || filtered.length === 0) {
     throw new Error(`域名解析失败: ${domain} 无${wantIpv6 ? 'IPv6' : 'IPv4'}地址`);
   }
-  return filtered[0].address;
+  return filtered;
+}
+
+/**
+ * 系统解析取第一个结果（语义与旧版一致）
+ */
+async function systemDnsResolve(domain: string, wantIpv6: boolean): Promise<string> {
+  const ips = await systemDnsResolveAll(domain, wantIpv6);
+  return ips[0];
+}
+
+/**
+ * IPv4 解析：系统 API 优先（与 ping 同源），失败回退 C 层 native
+ * @throws 两路均失败时抛出最后一次的异常
+ */
+async function resolveIpv4SystemFirst(domain: string): Promise<string> {
+  try {
+    return await systemDnsResolve(domain, false);
+  } catch (e) {
+    LLog.warn(TAG, `系统IPv4解析失败，回退native: domain=${domain}, error=${e}`)
+    return await native.dnsToIpWithType(domain, 4);
+  }
 }
 
 /**
  * 按解析偏好解析域名
- * IPv4 使用 C++ native（dnsToIp），IPv6 使用 HarmonyOS connection API
- * 原因：HarmonyOS C++ 层 getaddrinfo(AF_INET6) 返回 EAI_SYSTEM (System error)，
- * 系统 connection API 能正确解析 IPv6
+ * IPv4/IPv6 均优先使用 HarmonyOS 系统 connection API（与系统 ping 同源解析链路），
+ * IPv4 失败时回退 C++ native（dnsToIpWithType）。
+ * 原因：App 沙盒内 C 层 getaddrinfo 与系统解析服务不是同一条链路，存在行为差异
+ * （先例：C 层 getaddrinfo(AF_INET6) 返回 EAI_SYSTEM；DDNS 短 TTL 场景下两链路
+ * 缓存代次可能不同，native 层曾解析到旧一代公网 IP）
  *
  * @param domain 域名
  * @param mode 解析偏好（IP版本四选一）
@@ -68,7 +92,7 @@ export async function dnsResolveByMode(domain: string, mode: DnsResolveMode,
         isIpv6Result = true;
         break;
       case DnsResolveMode.FORCE_IPV4:
-        result = await native.dnsToIpWithType(domain, 4);
+        result = await resolveIpv4SystemFirst(domain);
         break;
       case DnsResolveMode.PREFER_IPV6:
         try {
@@ -76,13 +100,13 @@ export async function dnsResolveByMode(domain: string, mode: DnsResolveMode,
           isIpv6Result = true;
         } catch (e) {
           LLog.warn(TAG, `IPv6解析失败，回退IPv4: domain=${domain}, error=${e}`)
-          result = await native.dnsToIpWithType(domain, 4);
+          result = await resolveIpv4SystemFirst(domain);
         }
         break;
       case DnsResolveMode.PREFER_IPV4:
       default:
         try {
-          result = await native.dnsToIpWithType(domain, 4);
+          result = await resolveIpv4SystemFirst(domain);
         } catch (e) {
           LLog.warn(TAG, `IPv4解析失败，回退IPv6: domain=${domain}, error=${e}`)
           result = await systemDnsResolve(domain, true);
@@ -198,6 +222,15 @@ export function getDnsMode(sitePoint: WebSitePoint): DnsResolveMode {
  */
 export function getDnsScope(sitePoint: WebSitePoint): DnsScope {
   return sitePoint.dnsScope ?? DnsScope.PREFER_WAN;
+}
+
+/**
+ * 按解析偏好返回目标地址族
+ * @param mode 解析偏好
+ * @returns true=需要IPv6，false=需要IPv4
+ */
+export function wantIpv6ByMode(mode: DnsResolveMode): boolean {
+  return mode === DnsResolveMode.FORCE_IPV6 || mode === DnsResolveMode.PREFER_IPV6;
 }
 
 /**

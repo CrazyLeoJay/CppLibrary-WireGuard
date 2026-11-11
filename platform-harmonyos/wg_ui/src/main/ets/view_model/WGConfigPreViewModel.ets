@@ -27,6 +27,8 @@ import {
   getDnsScope,
   dnsResolveByMode,
   formatDnsError,
+  systemDnsResolveAll,
+  wantIpv6ByMode,
   SiteUrlType,
   DnsScope
 } from 'wg_tunnel';
@@ -40,6 +42,11 @@ const TAG = "配置查看"
 /** 从 AllSettled 解析结果取值：fulfilled 取 value，否则取 fallback */
 function settledValue(r: PromiseSettledResult<string>, fallback: string): string {
   return r.status === 'fulfilled' ? r.value : fallback;
+}
+
+/** 从 AllSettled 解析结果取 IP 列表字符串：fulfilled 逗号连接，否则取 fallback */
+function settledListValue(r: PromiseSettledResult<string[]>, fallback: string): string {
+  return r.status === 'fulfilled' ? r.value.join(', ') : fallback;
 }
 
 @ObservedV2
@@ -213,12 +220,12 @@ export default class WGConfigPreViewModel {
     }
     const mode = getDnsMode(peer.endpoint);
     try {
-      // 本地（系统DNS）与广域网（公网DNS）两路并行解析，双双标记展示
+      // 本地（系统DNS，全部记录，与 ping 同源）与广域网（实际采用路径）两路并行解析
       const settled = await Promise.allSettled([
-        dnsResolveByMode(peer.endpoint.ipStrOrDomain, mode, DnsScope.PREFER_LOCAL),
+        systemDnsResolveAll(peer.endpoint.ipStrOrDomain, wantIpv6ByMode(mode)),
         dnsResolveByMode(peer.endpoint.ipStrOrDomain, mode, DnsScope.PREFER_WAN),
       ]);
-      const local: string = settledValue(settled[0], '解析失败');
+      const local: string = settledListValue(settled[0], '解析失败');
       const wan: string = settledValue(settled[1], '解析失败');
       // @Trace 数组需整体重建才触发 UI 刷新
       const newResult: string[] = this.peerDnsTestResult.slice();

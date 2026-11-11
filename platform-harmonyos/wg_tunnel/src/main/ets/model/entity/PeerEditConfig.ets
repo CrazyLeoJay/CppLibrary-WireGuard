@@ -15,7 +15,7 @@
  *
  */
 import { LLog, DnsResolveMode, DnsScope, SiteUrlType, WebSitePoint, WireGuard } from '../../../../../Index';
-import { dnsResolveByMode, formatDnsError, getDnsMode, getDnsScope } from '../../tools/DnsResolve';
+import { dnsResolveByMode, formatDnsError, getDnsMode, getDnsScope, systemDnsResolveAll, wantIpv6ByMode } from '../../tools/DnsResolve';
 import { AddressType } from '../ParamsRegex';
 import { UIContext } from '@kit.ArkUI';
 
@@ -27,6 +27,11 @@ const TAG = "Peer编辑配置"
 /** 从 AllSettled 解析结果取值：fulfilled 取 value，否则取 fallback */
 function settledValue(r: PromiseSettledResult<string>, fallback: string): string {
   return r.status === 'fulfilled' ? r.value : fallback;
+}
+
+/** 从 AllSettled 解析结果取 IP 列表字符串：fulfilled 逗号连接，否则取 fallback */
+function settledListValue(r: PromiseSettledResult<string[]>, fallback: string): string {
+  return r.status === 'fulfilled' ? r.value.join(', ') : fallback;
 }
 
 @ObservedV2
@@ -133,12 +138,12 @@ export default class PeerEditConfig {
       return false;
     }
     try {
-      // 本地（系统DNS）与广域网（公网DNS）两路并行解析，双双标记展示
+      // 本地（系统DNS，全部记录，与 ping 同源）与广域网（实际采用路径）两路并行解析
       const settled = await Promise.allSettled([
-        dnsResolveByMode(host, this.dnsMode, DnsScope.PREFER_LOCAL),
+        systemDnsResolveAll(host, wantIpv6ByMode(this.dnsMode)),
         dnsResolveByMode(host, this.dnsMode, DnsScope.PREFER_WAN),
       ]);
-      const local: string = settledValue(settled[0], '解析失败');
+      const local: string = settledListValue(settled[0], '解析失败');
       const wan: string = settledValue(settled[1], '解析失败');
       this.dnsTestResult = `本地: ${local}\n广域网: ${wan}`;
       return settled[0].status === 'fulfilled' || settled[1].status === 'fulfilled';
