@@ -506,6 +506,50 @@ struct WGSettingView {
           // 材质在背景色之下，容器留底会盖住折射；API<26 由内容自身透明回落此底色
           backgroundColor: Color.Transparent,
         })
+
+        Divider()
+          .color($r('app.color.wg_divider_color'))
+          .strokeWidth(1)
+
+        // 好评弹窗测试：评论服务不支持模拟器，需真机（已登录华为账号）验证系统弹窗链路
+        Row() {
+          Column({ space: '2vp' }) {
+            Text('好评弹窗测试')
+              .fontSize('16fp')
+            Text('直接拉起应用内评论弹窗（仅真机支持，需登录华为账号）')
+              .fontSize('12fp')
+              .fontColor($r('sys.color.font_tertiary'))
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+
+          Blank()
+          SymbolGlyph($r('sys.symbol.chevron_right'))
+        }
+        .width('100%')
+        .onClick(() => {
+          this.vm.goReview(this.getUIContext());
+        })
+
+        // 好评引导状态重置：免真实连满3次，配合重开后验证轻询问全流程
+        Row() {
+          Column({ space: '2vp' }) {
+            Text('重置好评引导状态')
+              .fontSize('16fp')
+            Text('清空连接计数/询问配额/拒绝与完成标记')
+              .fontSize('12fp')
+              .fontColor($r('sys.color.font_tertiary'))
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+
+          Blank()
+          SymbolGlyph($r('sys.symbol.arrow_2_circlepath'))
+        }
+        .width('100%')
+        .onClick(() => {
+          this.vm.resetReviewGuide(this.getUIContext());
+        })
       }
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
@@ -543,6 +587,21 @@ struct WGSettingView {
         .listGroupItemStyle()
         .onClick(() => {
           this.vm.clickToWgVpnHome(this.getUIContext());
+        })
+      }
+
+      // 好评常驻入口：手动路径不占自动引导配额，系统弹窗失败降级跳应用市场评论页
+      ListItem() {
+        Row() {
+          Text('去应用市场评价')
+            .fontSize('18fp')
+          Blank().layoutWeight(1)
+          SymbolGlyph($r('sys.symbol.star'))
+            .fontColor([$r('app.color.wg_theme_primary')])
+        }
+        .listGroupItemStyle()
+        .onClick(() => {
+          this.vm.goReview(this.getUIContext());
         })
       }
 

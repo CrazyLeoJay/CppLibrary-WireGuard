@@ -34,6 +34,13 @@ const KEYS: Record<string, preferences.ValueType> = {
   'developer_mode': BuildProfile.DEBUG as preferences.ValueType,
   'default_filter_mode': 1 as preferences.ValueType, // 默认黑名单
   'custom_features_enabled': true as preferences.ValueType, // 默认启用
+  // 好评引导（应用评论服务）：连接计数/询问配额/完成标记
+  'review_connect_count': 0 as preferences.ValueType, // 累计成功连接次数（终身累计，不随版本重置）
+  'review_last_ask_time': 0 as preferences.ValueType, // 上次轻询问时刻ms
+  'review_ask_count': 0 as preferences.ValueType, // 累计轻询问次数
+  'review_decline_count': 0 as preferences.ValueType, // 用户点「暂不」次数
+  'review_done': false as preferences.ValueType, // 已评价或系统配额已尽（版本变化时重置）
+  'review_done_version': '' as preferences.ValueType, // 完成时的版本号（版本升级后重置配额）
 };
 
 /**
@@ -129,6 +136,102 @@ class WGSettingsPrefsImpl {
     this.prefs.putSync('default_filter_mode', value);
     this.prefs.flushSync();
     LLog.info(TAG, `defaultFilterMode set to ${value}`);
+  }
+
+  /** 好评引导：累计成功连接次数（终身累计，不随版本重置） */
+  getReviewConnectCount(): number {
+    if (!this.prefs) {
+      return 0;
+    }
+    return this.prefs.getSync('review_connect_count', 0) as number;
+  }
+
+  setReviewConnectCount(value: number): void {
+    if (!this.prefs) {
+      return;
+    }
+    this.prefs.putSync('review_connect_count', value);
+    this.prefs.flushSync();
+  }
+
+  /** 好评引导：上次轻询问时刻ms（0=从未询问） */
+  getReviewLastAskTime(): number {
+    if (!this.prefs) {
+      return 0;
+    }
+    return this.prefs.getSync('review_last_ask_time', 0) as number;
+  }
+
+  setReviewLastAskTime(value: number): void {
+    if (!this.prefs) {
+      return;
+    }
+    this.prefs.putSync('review_last_ask_time', value);
+    this.prefs.flushSync();
+  }
+
+  /** 好评引导：累计轻询问次数 */
+  getReviewAskCount(): number {
+    if (!this.prefs) {
+      return 0;
+    }
+    return this.prefs.getSync('review_ask_count', 0) as number;
+  }
+
+  setReviewAskCount(value: number): void {
+    if (!this.prefs) {
+      return;
+    }
+    this.prefs.putSync('review_ask_count', value);
+    this.prefs.flushSync();
+  }
+
+  /** 好评引导：用户点「暂不」的次数 */
+  getReviewDeclineCount(): number {
+    if (!this.prefs) {
+      return 0;
+    }
+    return this.prefs.getSync('review_decline_count', 0) as number;
+  }
+
+  setReviewDeclineCount(value: number): void {
+    if (!this.prefs) {
+      return;
+    }
+    this.prefs.putSync('review_decline_count', value);
+    this.prefs.flushSync();
+  }
+
+  /** 好评引导：已完成标记（已评价或系统配额已尽，版本变化时由管理器重置） */
+  getReviewDone(): boolean {
+    if (!this.prefs) {
+      return false;
+    }
+    return this.prefs.getSync('review_done', false) as boolean;
+  }
+
+  setReviewDone(value: boolean): void {
+    if (!this.prefs) {
+      return;
+    }
+    this.prefs.putSync('review_done', value);
+    this.prefs.flushSync();
+  }
+
+  /** 好评引导：完成时所在版本号（''=未完成过） */
+  getReviewDoneVersion(): string {
+    if (!this.prefs) {
+      return '';
+    }
+    return this.prefs.getSync('review_done_version', '') as string;
+  }
+
+  setReviewDoneVersion(value: string): void {
+    if (!this.prefs) {
+      return;
+    }
+    this.prefs.putSync('review_done_version', value);
+    this.prefs.flushSync();
   }
 }
 

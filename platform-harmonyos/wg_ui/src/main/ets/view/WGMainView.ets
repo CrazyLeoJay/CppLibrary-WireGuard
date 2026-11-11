@@ -17,11 +17,14 @@
 import WGMainViewModel, { MainItemData } from '../view_model/WGMainViewModel';
 import { vpnToggleState } from '../view_model/VpnToggleService';
 import { ComponentContent, promptAction, SymbolGlyphModifier } from '@kit.ArkUI';
+import { common } from '@kit.AbilityKit';
 import { LLog } from 'wg_tunnel/src/main/ets/tools/LLog';
 import { WireGuardNav } from '../model/WireGuardNav';
 import { QRCodeNewConfig, QRCodeNewConfig as QRCodeNewParams, QRCodeNewWGConfDialog } from './QRCodeNewWGConfDialog';
-import { WGConf, WireGuard, vpnRunStatusState, VpnRunPhase, StreamLogMessage, VpnEventTag } from 'wg_tunnel';
+import { WGConf, WireGuard, vpnRunStatusState, VpnRunStatusState, VpnRunPhase, StreamLogMessage, VpnEventTag } from 'wg_tunnel';
 import { cardMaterial, floatingMaterial, supportsImmersiveMaterial } from '../ui/WGImmersiveMaterial';
+import { ReviewGuide } from '../model/ReviewGuideManager';
+import { buildReviewAskDialog, ReviewAskDialogParams } from './ReviewAskDialogContent';
 
 const TAG = "WG主页";
 
@@ -98,6 +101,84 @@ export struct WGMainViewNavDest {
   @Param nav: NavPathStack = new NavPathStack();
   @Param previewVM: WGMainViewModel = new WGMainViewModel(this.nav);
   @Local vm: WGMainViewModel = this.previewVM;
+  // 好评引导：监听全局VPN状态phase的连接成功沿（AppStorageV2单例经@Local接入@Monitor）
+  @Local vpnStatus: VpnRunStatusState = vpnRunStatusState;
+  private mainPageVisible: boolean = true;
+  private reviewAskTimer?: number;
+
+  aboutToDisappear(): void {
+    if (this.reviewAskTimer != undefined) {
+      clearTimeout(this.reviewAskTimer);
+      this.reviewAskTimer = undefined;
+    }
+  }
+
+  /**
+   * VPN连接成功沿（非CONNECTED → CONNECTED）：延迟3秒评估好评轻询问。
+   * 延迟避开连接瞬间的状态条/UI变化；期间离开主页（导航到预览/设置等）
+   * 则本次不弹（连接计数已在管理器内+1，只跳过弹窗）。
+   */
+  @Monitor('vpnStatus.phase')
+  onVpnPhaseChange(mon: IMonitor): void {
+    const now = mon.value<VpnRunPhase>()?.now;
+    const before = mon.value<VpnRunPhase>()?.before;
+    if (now === VpnRunPhase.CONNECTED && before !== VpnRunPhase.CONNECTED) {
+      this.scheduleReviewAsk();
+    }
+  }
+
+  private scheduleReviewAsk(): void {
+    if (this.reviewAskTimer != undefined) {
+      clearTimeout(this.reviewAskTimer);
+    }
+    this.reviewAskTimer = setTimeout((): void => {
+      this.reviewAskTimer = undefined;
+      ReviewGuide.onVpnConnected()
+        .then((shouldAsk: boolean): void => {
+          if (shouldAsk && this.mainPageVisible) {
+            this.showReviewAskDialog();
+          }
+        })
+        .catch((e: BusinessError): void => {
+          LLog.warn(TAG, { error: e, message: '好评引导评估失败' });
+        });
+    }, 3000);
+  }
+
+  /**
+   * 弹出好评引导轻询问（先占询问配额；「暂不」计拒绝降频，
+   * 「去评价」才拉系统应用内评论弹窗，不无谓消耗系统配额）
+   */
+  private showReviewAskDialog(): void {
+    ReviewGuide.markAsked();
+    const ui = this.getUIContext();
+    const contentNode = new ComponentContent(ui, wrapBuilder(buildReviewAskDialog), {
+      onDecline: (): void => {
+        ReviewGuide.markDeclined();
+      },
+      onAccept: (): void => {
+        const abilityContext = ui.getHostContext() as common.UIAbilityContext;
+        ReviewGuide.requestComment(abilityContext, ui)
+          .catch((e: BusinessError): void => {
+            LLog.warn(TAG, { error: e, message: '应用内评论请求失败' });
+          });
+      },
+    } as ReviewAskDialogParams);
+    ui.getPromptAction()
+      .openCustomDialogWithController(contentNode, new promptAction.DialogController(), {
+        alignment: DialogAlignment.Center,
+        autoCancel: true,
+        onDidDisappear: () => {
+          contentNode.dispose();
+        }
+      })
+      .then((): void => {
+        LLog.info(TAG, '好评引导轻询问弹窗已弹出');
+      })
+      .catch((e: BusinessError): void => {
+        LLog.warn(TAG, e);
+      });
+  }
 
   build() {
     NavDestination() {
@@ -109,6 +190,13 @@ export struct WGMainViewNavDest {
       if (info.pathStack instanceof NavPathStack) {
         this.vm.nav = info.pathStack
       }
+    })
+    // 主页可见性：好评轻询问只在主页前台时弹（被压栈期间 phase 沿到达也不打扰）
+    .onShown(() => {
+      this.mainPageVisible = true;
+    })
+    .onHidden(() => {
+      this.mainPageVisible = false;
     })
     // .hideTitleBar(true)
     // .title(this.titleView())

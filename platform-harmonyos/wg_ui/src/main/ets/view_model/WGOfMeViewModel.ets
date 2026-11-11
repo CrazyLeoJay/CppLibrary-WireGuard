@@ -20,6 +20,7 @@ import { LLog, networkResidueState, vpnKeepAliveManager, WireGuard, WGSettingsPr
 import fs from '@ohos.file.fs';
 import { zlib } from '@kit.BasicServicesKit';
 import { fileUri, picker } from '@kit.CoreFileKit';
+import { ReviewGuide } from '../model/ReviewGuideManager';
 import {
   dispatchFeaturesEnabledChanged,
   isCustomFeaturesEnabled,
@@ -148,6 +149,26 @@ export default class WGSettingViewModel {
 
   clickToUserGuide(context: UIContext) {
     this.openUrl(context, USER_GUIDE);
+  }
+
+  /**
+   * 去应用市场评价（关于区常驻入口，不走自动引导门槛）：
+   * 拉起系统应用内评论弹窗（真机+已登录华为账号），失败由管理器降级跳评论页
+   */
+  goReview(context: UIContext): void {
+    const abilityContext = context.getHostContext() as common.UIAbilityContext;
+    ReviewGuide.requestComment(abilityContext, context)
+      .catch((e: BusinessError): void => {
+        LLog.error(TAG, { error: e, message: '应用内评论请求失败' });
+      });
+  }
+
+  /**
+   * 调试：重置好评引导状态（免真实连满3次验证轻询问全流程）
+   */
+  resetReviewGuide(context: UIContext): void {
+    ReviewGuide.resetForDebug();
+    context.getPromptAction().showToast({ message: '好评引导状态已重置' });
   }
 
   private openUrl(context: UIContext, url: string) {
