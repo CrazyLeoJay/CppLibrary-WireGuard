@@ -356,7 +356,7 @@ struct AppFilterEditModule {
               // 复制当前行：文本可被"从剪贴板获取"重新解析（如 微信(com.tencent.mm)）
               SymbolGlyph($r('sys.symbol.doc_text_on_doc_text'))
                 .fontSize('22fp')
-                .fontColor([$r('sys.color.font_secondary')])
+                .fontColor([$r('app.color.wg_new_card_item_select_color')])
                 .onClick(() => {
                   this.vm.copyFilterApp(it.item, this.getUIContext()).catch((e: BusinessError) => {
                     LLog.warn(TAG, `copyFilterApp failed: ${JSON.stringify(e)}`);
