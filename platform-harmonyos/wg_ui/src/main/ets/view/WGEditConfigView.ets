@@ -421,7 +421,7 @@ struct AppFilterEditModule {
         })
 
         // 说明文字
-        Text('因系统限制，无法获取已安装应用列表，需手动输入应用包名')
+        Text('长按应用-> 分享->复制 （仅支持应用市场app）\n因系统限制，无法获取已安装应用列表，需手动输入应用包名\n目前还没有其他方式获取包名')
           .fontSize('12fp')
           .fontColor($r('sys.color.font_tertiary'))
           .width('100%')

@@ -57,6 +57,8 @@ n*******2026-10-14 11:19:00*![img](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgA
 
 - [ ] 连接华硕路由器的WeGuard VPN服务端还是报错，提示参数错误
 
+- [ ] 删除粒子特效再细致些
+
 
 
 ## 2026年9月12日 保活专项（待真机回归）
