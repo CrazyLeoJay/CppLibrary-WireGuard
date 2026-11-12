@@ -20,7 +20,7 @@ import { SymbolGlyphModifier } from '@ohos.arkui.modifier';
 import { DiyTextInput as WgCardTextInput } from './component/DiyTextInput';
 import PeerEditConfig from 'wg_tunnel/src/main/ets/model/entity/PeerEditConfig';
 import WGEditConfigParams from '../entity/WGEditConfigParams';
-import { LLog, DnsResolveMode, DnsScope, AppFilterMode, WGSettingsPrefs, AppFilterItem } from 'wg_tunnel';
+import { LLog, DnsResolveMode, DnsScope, AppFilterMode, AppFilterItem } from 'wg_tunnel';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { cardMaterial, supportsImmersiveMaterial } from '../ui/WGImmersiveMaterial';
 
@@ -220,13 +220,10 @@ struct AppFilterEditModule {
   }
 
   get modeHintText(): string {
-    if (this.vm.client.filterMode === AppFilterMode.EXCLUDED) {
+    if (this.vm.client.filterTab === AppFilterMode.EXCLUDED) {
       return '黑名单：列出的应用不经过VPN隧道，其他应用走VPN';
     }
-    if (this.vm.client.filterMode === AppFilterMode.INCLUDED) {
-      return '白名单：仅列出的应用经过VPN隧道，其他应用不走VPN';
-    }
-    return '';
+    return '白名单：仅列出的应用经过VPN隧道，其他应用不走VPN';
   }
 
   get clipboardButtonText(): string {
@@ -269,32 +266,30 @@ struct AppFilterEditModule {
 
   build() {
     Column({ space: '12vp' }) {
-      // 标题行 + Switch
-      Row() {
+      // 标题行 + 启用状态提示 + Switch（开关仅标识是否启用，配置界面常驻）
+      Row({ space: '8vp' }) {
         Text('应用过滤')
           .fontSize('16fp')
           .fontWeight(FontWeight.Medium)
         Blank().layoutWeight(1)
+        Text(this.isFilterOn ? '已启用' : '未启用')
+          .fontSize('12fp')
+          .fontColor(this.isFilterOn
+            ? $r('app.color.wg_theme_primary') : $r('sys.color.font_tertiary'))
         Toggle({
           type: ToggleType.Switch,
           isOn: this.isFilterOn,
         })
           .selectedColor($r('app.color.wg_theme_primary'))
           .onChange((isOn: boolean) => {
-            if (isOn) {
-              const defaultMode = WGSettingsPrefs.getDefaultFilterMode();
-              this.vm.setFilterMode(
-                (defaultMode === AppFilterMode.INCLUDED) ? AppFilterMode.INCLUDED : AppFilterMode.EXCLUDED);
-            } else {
-              // 关闭仅标记未启用，两份草稿保留（重新开启时恢复对应列表）
-              this.vm.setFilterMode(AppFilterMode.NONE);
-            }
+            // 开关仅标记启用状态；未启用时列表仍保留、可继续编辑，保存时按未启用落库
+            this.vm.setFilterEnabled(isOn);
           })
       }
       .width('100%')
 
-      // Switch 打开后显示内容
-      if (this.isFilterOn) {
+      // 配置区常驻：未启用时降低透明度提示（仍可查看/编辑，两份草稿照常保存）
+      Column({ space: '12vp' }) {
         // 模式切换标签行
         Row({ space: '8vp' }) {
           this.buildModeTab(AppFilterMode.EXCLUDED, '黑名单')
@@ -358,6 +353,16 @@ struct AppFilterEditModule {
                   })
               }
 
+              // 复制当前行：文本可被"从剪贴板获取"重新解析（如 微信(com.tencent.mm)）
+              SymbolGlyph($r('sys.symbol.doc_text_on_doc_text'))
+                .fontSize('22fp')
+                .fontColor([$r('sys.color.font_secondary')])
+                .onClick(() => {
+                  this.vm.copyFilterApp(it.item, this.getUIContext()).catch((e: BusinessError) => {
+                    LLog.warn(TAG, `copyFilterApp failed: ${JSON.stringify(e)}`);
+                  });
+                })
+
               SymbolGlyph($r('sys.symbol.minus_circle'))
                 .fontSize('24fp')
                 .fontColor([$r('app.color.wg_new_card_item_select_color')])
@@ -410,7 +415,7 @@ struct AppFilterEditModule {
         })
         .onClick(() => {
           const context = this.getUIContext().getHostContext() as Context;
-          this.vm.addFromClipboard(context).catch((e: BusinessError) => {
+          this.vm.addFromClipboard(context, this.getUIContext()).catch((e: BusinessError) => {
             LLog.warn(TAG, `addFromClipboard failed: ${JSON.stringify(e)}`);
           });
         })
@@ -421,6 +426,8 @@ struct AppFilterEditModule {
           .fontColor($r('sys.color.font_tertiary'))
           .width('100%')
       }
+      .width('100%')
+      .opacity(this.isFilterOn ? 1 : 0.6)
     }
     .width('100%')
   }
@@ -429,8 +436,8 @@ struct AppFilterEditModule {
   buildModeTab(mode: AppFilterMode, desc: string) {
     Text(desc)
       .fontSize('12fp')
-      .fontColor(this.vm.client.filterMode === mode ? Color.White : $r('sys.color.font_secondary'))
-      .backgroundColor(this.vm.client.filterMode === mode
+      .fontColor(this.vm.client.filterTab === mode ? Color.White : $r('sys.color.font_secondary'))
+      .backgroundColor(this.vm.client.filterTab === mode
         ? $r('app.color.wg_new_card_item_select_color')
         : Color.Transparent)
       .borderRadius('8vp')
@@ -443,9 +450,9 @@ struct AppFilterEditModule {
       .textAlign(TextAlign.Center)
       .layoutWeight(1)
       .onClick(() => {
-        if (this.vm.client.filterMode !== mode) {
-          // 切换仅换草稿引用，两份列表独立保留、互不清空
-          this.vm.setFilterMode(mode);
+        if (this.vm.client.filterTab !== mode) {
+          // 切换仅换草稿引用，两份列表独立保留、互不清空；已启用时页签即生效模式
+          this.vm.setFilterTab(mode);
         }
       })
   }

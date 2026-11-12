@@ -23,7 +23,7 @@ import PeerEditConfig from 'wg_tunnel/src/main/ets/model/entity/PeerEditConfig';
 import ClientEditConfig from 'wg_tunnel/src/main/ets/model/entity/ClientEditConfig';
 import Tools from 'wg_tunnel/src/main/ets/tools/tools';
 import WGAppException from 'wg_tunnel/src/main/ets/error/WGAppException';
-import { IPAddress, IPAddressArea, SiteUrlType, WGConfPeer, WGDBConf, getDnsMode, getDnsScope, AppFilterMode, AppFilterItem, AppFilterMeta, resolveAppFilterMode } from 'wg_tunnel';
+import { IPAddress, IPAddressArea, SiteUrlType, WGConfPeer, WGDBConf, getDnsMode, getDnsScope, AppFilterMode, AppFilterItem, AppFilterMeta, resolveAppFilterMode, WGSettingsPrefs } from 'wg_tunnel';
 import WGEditConfigParams from '../entity/WGEditConfigParams';
 
 const systemPasteboard: pasteboard.SystemPasteboard = pasteboard.getSystemPasteboard();
@@ -72,17 +72,23 @@ export default class WGNewConfigViewModel {
   }
 
   /**
-   * 切换应用过滤模式（模式变更唯一入口）
-   * 黑/白名单草稿独立保留：仅把 filterApps 换指向对应草稿，不清空任何列表；
-   * NONE 时保持 filterApps 原指向（草稿内容保留，重新开启时按模式恢复）
+   * 切换黑/白名单页签（决定展示/编辑哪份草稿）
+   * 已启用时页签即生效模式；未启用时仅切换展示，不改变启用状态
    */
-  setFilterMode(mode: AppFilterMode): void {
-    if (mode === AppFilterMode.INCLUDED) {
-      this.client.filterApps = this.client.includedDraft;
-    } else if (mode === AppFilterMode.EXCLUDED) {
-      this.client.filterApps = this.client.excludedDraft;
+  setFilterTab(mode: AppFilterMode): void {
+    this.client.filterTab = mode;
+    this.client.filterApps = mode === AppFilterMode.INCLUDED
+      ? this.client.includedDraft : this.client.excludedDraft;
+    if (this.client.filterMode !== AppFilterMode.NONE) {
+      this.client.filterMode = mode;
     }
-    this.client.filterMode = mode;
+  }
+
+  /**
+   * 开关应用过滤（仅标记启用状态；配置界面常驻，未启用也可继续编辑，两份草稿照常保存）
+   */
+  setFilterEnabled(enabled: boolean): void {
+    this.client.filterMode = enabled ? this.client.filterTab : AppFilterMode.NONE;
   }
 
   async initEditData(params: WGEditConfigParams) {
@@ -106,12 +112,19 @@ export default class WGNewConfigViewModel {
     this.client.includedDraft = this.toFilterItems(inter.includedApplications, filterMeta);
     this.client.filterMode = resolveAppFilterMode(
       inter.appFilterMode, inter.excludedApplications, inter.includedApplications);
-    // filterApps 指向生效模式草稿；NONE 时指向黑名单草稿占位（UI 隐藏列表，开关打开必经 setFilterMode 校正）
-    if (this.client.filterMode === AppFilterMode.INCLUDED) {
-      this.client.filterApps = this.client.includedDraft;
+    // 页签默认：已启用跟随生效模式；未启用时优先展示非空列表，其次设置页默认模式
+    if (this.client.filterMode !== AppFilterMode.NONE) {
+      this.client.filterTab = this.client.filterMode;
+    } else if (this.client.excludedDraft.length > 0) {
+      this.client.filterTab = AppFilterMode.EXCLUDED;
+    } else if (this.client.includedDraft.length > 0) {
+      this.client.filterTab = AppFilterMode.INCLUDED;
     } else {
-      this.client.filterApps = this.client.excludedDraft;
+      this.client.filterTab = (WGSettingsPrefs.getDefaultFilterMode() === AppFilterMode.INCLUDED)
+        ? AppFilterMode.INCLUDED : AppFilterMode.EXCLUDED;
     }
+    this.client.filterApps = this.client.filterTab === AppFilterMode.INCLUDED
+      ? this.client.includedDraft : this.client.excludedDraft;
 
     this.peers = config.conf.peers.map((it) => {
       const config = new PeerEditConfig();
@@ -173,6 +186,28 @@ export default class WGNewConfigViewModel {
       })
     } catch (error) {
       LLog.info(TAG, `将公钥复制进入系统剪贴板 异常！！！！：${error}`)
+    }
+  }
+
+  /**
+   * 复制过滤条目到系统剪贴板（格式 appName(bundleName) 或纯 bundleName）
+   * 文本可被"从剪贴板获取"重新解析，便于在黑/白名单间搬运同一应用
+   */
+  async copyFilterApp(item: AppFilterItem, context: UIContext) {
+    const bundleName = item.bundleName.trim();
+    if (bundleName.length === 0) {
+      return;
+    }
+    const text = (item.appName && item.appName.length > 0) ? `${item.appName}(${bundleName})` : bundleName;
+    let pasteData = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, text);
+    try {
+      await systemPasteboard.setData(pasteData);
+      LLog.info(TAG, "将过滤条目复制进入系统剪贴板")
+      context.getPromptAction().showToast({
+        message: "已复制",
+      })
+    } catch (error) {
+      LLog.info(TAG, `将过滤条目复制进入系统剪贴板 异常！！！！：${error}`)
     }
   }
 
@@ -256,9 +291,11 @@ export default class WGNewConfigViewModel {
   }
 
   /**
-   * 从剪贴板读取内容并解析包名，添加到过滤列表
+   * 从剪贴板读取内容并解析包名，添加到当前页签的过滤列表
+   * @param context 宿主 Context（剪贴板权限申请）
+   * @param uiContext UIContext（去重提示 Toast；缺省时静默跳过重复）
    */
-  async addFromClipboard(context?: Context): Promise<void> {
+  async addFromClipboard(context?: Context, uiContext?: UIContext): Promise<void> {
     LLog.info(TAG, 'addFromClipboard: reading clipboard and adding to filter');
     // 先请求权限
     if (context) {
@@ -287,6 +324,18 @@ export default class WGNewConfigViewModel {
       }
       const bundleName = ClipboardParser.parseBundleName(text);
       if (bundleName !== undefined && bundleName.length > 0) {
+        // 去重：已在当前页签列表则提示并跳过（复制按钮闭环搬运时防止误加重复）
+        const duplicated = this.client.filterApps
+          .some((it: AppFilterItem) => it.bundleName.trim() === bundleName);
+        if (duplicated) {
+          LLog.info(TAG, `addFromClipboard: bundleName=${bundleName} already in current list, skipped`);
+          this.clipboardStatus = ClipboardStatus.HAS_VALUE;
+          this.clipboardBundleName = bundleName;
+          if (uiContext) {
+            uiContext.getPromptAction().showToast({ message: '该应用已在当前列表' });
+          }
+          return;
+        }
         this.client.filterApps.push({ bundleName: bundleName, isShared: false, uid: nextFilterUid() });
         LLog.info(TAG, `addFromClipboard: added bundleName=${bundleName} to filterApps`);
         this.clipboardStatus = ClipboardStatus.HAS_VALUE;
