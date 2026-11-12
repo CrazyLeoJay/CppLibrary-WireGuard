@@ -26,4 +26,10 @@ export interface AppFilterItem {
   appName?: string;
   /** 是否通过分享添加（分享条目只读，不可编辑包名） */
   isShared?: boolean;
+  /**
+   * 编辑态行标识（仅内存草稿使用，不持久化）
+   * 供编辑页 Repeat 的 key 使用：新增行 bundleName 为空串不唯一，
+   * 无稳定 key 时 splice 后节点错位复用，会出现"点删A删了B"（2026-10-14 用户反馈）
+   */
+  uid?: number;
 }

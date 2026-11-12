@@ -52,6 +52,12 @@ export default class ClientEditConfig {
    * 数据中心内部高速网络（支持 Jumbo Frame）：设为 9000
    */
   @Trace mtu?: number; // 配置MTU
-  @Trace filterMode: AppFilterMode = AppFilterMode.NONE; // 应用过滤模式
+  @Trace filterMode: AppFilterMode = AppFilterMode.NONE; // 应用过滤模式（当前编辑/生效模式）
+  /**
+   * 当前模式草稿的引用（指向 excludedDraft / includedDraft 之一，NONE 时保持最后指向不变）
+   * 黑/白名单两份草稿独立保留，切换模式只换引用、互不清空
+   */
   @Trace filterApps: AppFilterItem[] = []; // 包名列表（含元数据）
+  excludedDraft: AppFilterItem[] = []; // 黑名单草稿（与 filterApps 共享引用，push/splice 即修改草稿）
+  includedDraft: AppFilterItem[] = []; // 白名单草稿
 }

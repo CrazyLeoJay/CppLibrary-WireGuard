@@ -283,11 +283,11 @@ struct AppFilterEditModule {
           .onChange((isOn: boolean) => {
             if (isOn) {
               const defaultMode = WGSettingsPrefs.getDefaultFilterMode();
-              this.vm.client.filterMode =
-                (defaultMode === AppFilterMode.INCLUDED) ? AppFilterMode.INCLUDED : AppFilterMode.EXCLUDED;
+              this.vm.setFilterMode(
+                (defaultMode === AppFilterMode.INCLUDED) ? AppFilterMode.INCLUDED : AppFilterMode.EXCLUDED);
             } else {
-              this.vm.client.filterMode = AppFilterMode.NONE;
-              this.vm.client.filterApps = [];
+              // 关闭仅标记未启用，两份草稿保留（重新开启时恢复对应列表）
+              this.vm.setFilterMode(AppFilterMode.NONE);
             }
           })
       }
@@ -308,8 +308,9 @@ struct AppFilterEditModule {
           .fontColor($r('sys.color.font_tertiary'))
           .width('100%')
 
-        // 包名输入行列表
+        // 包名输入行列表（uid 作稳定 key：防 splice 后节点错位复用导致"点删A删了B"）
         Repeat(this.vm.client.filterApps)
+          .key((it: AppFilterItem) => `${it.uid}`)
           .each((it) => {
             Row({ space: '8vp' }) {
               // 图标：分享条目用 share.svg，手动条目用占位符号
@@ -386,7 +387,7 @@ struct AppFilterEditModule {
           style: BorderStyle.Dashed,
         })
         .onClick(() => {
-          this.vm.client.filterApps.push({ bundleName: '', isShared: false });
+          this.vm.addFilterApp();
         })
 
         // 从剪贴板获取按钮（READ_PASTEBOARD 运行时申请/读取/解析逻辑在 ViewModel；
@@ -443,8 +444,8 @@ struct AppFilterEditModule {
       .layoutWeight(1)
       .onClick(() => {
         if (this.vm.client.filterMode !== mode) {
-          this.vm.client.filterMode = mode;
-          this.vm.client.filterApps = [];
+          // 切换仅换草稿引用，两份列表独立保留、互不清空
+          this.vm.setFilterMode(mode);
         }
       })
   }

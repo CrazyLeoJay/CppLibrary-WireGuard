@@ -26,3 +26,26 @@ export enum AppFilterMode {
   EXCLUDED = 1,
   INCLUDED = 2,
 }
+
+/**
+ * 解析配置的生效过滤模式
+ * - 优先取显式 appFilterMode 字段（黑/白名单两份列表独立保留后，数组非空不再等价于"已启用"；
+ *   WGConfInterface 为 .ts 文件不能 import 枚举，字段以 number 承载，故入参收 number）
+ * - 旧配置缺省该字段时，按数组推断（与历史行为一致，included 优先）
+ */
+export function resolveAppFilterMode(
+  mode?: number,
+  excludedApplications?: string[],
+  includedApplications?: string[],
+): AppFilterMode {
+  if (mode !== undefined) {
+    return mode as AppFilterMode;
+  }
+  if (includedApplications && includedApplications.length > 0) {
+    return AppFilterMode.INCLUDED;
+  }
+  if (excludedApplications && excludedApplications.length > 0) {
+    return AppFilterMode.EXCLUDED;
+  }
+  return AppFilterMode.NONE;
+}

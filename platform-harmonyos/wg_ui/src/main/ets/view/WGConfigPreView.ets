@@ -25,7 +25,8 @@ import {
   WGEventThrow,
   getDnsMode,
   dnsModeDesc,
-  AppFilterMode
+  AppFilterMode,
+  resolveAppFilterMode
 } from 'wg_tunnel';
 import { cardMaterial, supportsImmersiveMaterial } from '../ui/WGImmersiveMaterial';
 import { WireGuard } from 'wg_tunnel/src/main/ets/model/WGHelper';
@@ -214,15 +215,21 @@ struct InterfaceCardView {
   }
 
   get filterMode(): AppFilterMode {
-    const included = this.data.conf.inter.includedApplications;
-    const excluded = this.data.conf.inter.excludedApplications;
-    if (included && included.length > 0) {
-      return AppFilterMode.INCLUDED;
+    const inter = this.data.conf.inter;
+    return resolveAppFilterMode(inter.appFilterMode, inter.excludedApplications, inter.includedApplications);
+  }
+
+  /** 未启用过滤但保留了黑/白名单列表时的保留条数提示（空串表示不显示） */
+  get retainedFilterHint(): string {
+    if (this.filterMode !== AppFilterMode.NONE) {
+      return '';
     }
-    if (excluded && excluded.length > 0) {
-      return AppFilterMode.EXCLUDED;
+    const excludedCount = this.data.conf.inter.excludedApplications?.length ?? 0;
+    const includedCount = this.data.conf.inter.includedApplications?.length ?? 0;
+    if (excludedCount === 0 && includedCount === 0) {
+      return '';
     }
-    return AppFilterMode.NONE;
+    return `应用过滤未启用（已保留黑名单 ${excludedCount} 条 · 白名单 ${includedCount} 条，可在编辑页开启）`;
   }
 
   get filterAppsText(): string {
@@ -365,6 +372,12 @@ struct InterfaceCardView {
               .width('100%')
             }
           }
+        } else if (this.retainedFilterHint.length > 0) {
+          // 未启用但保留了黑/白名单列表：提示条数，确认数据仍在
+          Text(this.retainedFilterHint)
+            .fontSize('12fp')
+            .fontColor($r('sys.color.font_tertiary'))
+            .width('100%')
         }
       }
       .cardBackgroundStyle()

@@ -362,7 +362,7 @@ struct ShareConfigContent {
               .fontSize('12fp')
               .fontColor($r('app.color.share_tertiary_text'))
           } else if (this.vm.selectedIndex === index) {
-            Text(`未启用过滤（将开启${this.vm.getDefaultFilterModeText()}模式）`)
+            Text('未启用过滤（添加后可在配置中开启）')
               .fontSize('12fp')
               .fontColor($r('app.color.wg_state_busy'))
           } else {
@@ -374,16 +374,17 @@ struct ShareConfigContent {
         .layoutWeight(1)
         .alignItems(HorizontalAlign.Start)
 
-        if (this.vm.selectedIndex === index && this.vm.getFilterMode(config) === AppFilterMode.NONE) {
+        // 选中行始终可选择目标列表（黑/白名单独立保留，与配置启用状态解耦）
+        if (this.vm.selectedIndex === index) {
           Row({ space: '4vp' }) {
-            Text(this.vm.tempFilterMode === AppFilterMode.EXCLUDED ? '黑名单' : '白名单')
+            Text(`添加到${this.vm.getTargetFilterModeText()}`)
               .fontSize('12fp')
               .fontColor($r('app.color.share_secondary_text'))
-            Toggle({ type: ToggleType.Switch, isOn: this.vm.tempFilterMode === AppFilterMode.INCLUDED })
+            Toggle({ type: ToggleType.Switch, isOn: this.vm.targetFilterMode === AppFilterMode.INCLUDED })
               .size({ width: '44vp', height: '24vp' })
               .selectedColor($r('app.color.wg_new_card_item_select_color'))
               .onChange((isOn: boolean) => {
-                this.vm.tempFilterMode = isOn ? AppFilterMode.INCLUDED : AppFilterMode.EXCLUDED;
+                this.vm.targetFilterMode = isOn ? AppFilterMode.INCLUDED : AppFilterMode.EXCLUDED;
               })
           }
         }

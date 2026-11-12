@@ -86,6 +86,12 @@ export interface WGConfInterface {
   mtu?: number;
   excludedApplications?: string[];
   includedApplications?: string[];
+  /**
+   * 应用过滤生效模式（AppFilterMode 枚举值；本文件为 .ts 不能 import .ets，故用 number 承载）
+   * 黑/白名单两份列表独立保留，数组非空不代表启用，以该字段为准；
+   * 旧配置缺省时按数组推断（见 AppFilterMode.ets 的 resolveAppFilterMode）
+   */
+  appFilterMode?: number;
   /** 应用过滤元数据，key 为 bundleName，记录应用名和来源 */
   appFilterMeta?: Record<string, AppFilterMeta>;
 }

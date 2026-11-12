@@ -19,7 +19,7 @@ import { systemShare } from '@kit.ShareKit';
 import { WireGuard } from 'wg_tunnel/src/main/ets/model/WGHelper';
 import { LLog } from 'wg_tunnel/src/main/ets/tools/LLog';
 import { WGSettingsPrefs } from 'wg_tunnel/src/main/ets/model/WGSettingsPrefs';
-import { AppFilterMode, WGDBConf, AppFilterMeta } from 'wg_tunnel';
+import { AppFilterMode, WGDBConf, AppFilterMeta, resolveAppFilterMode } from 'wg_tunnel';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { http } from '@kit.NetworkKit';
 import { ShareDebugRecordInfo } from '../ability/WGShareExtAbility';
@@ -50,7 +50,8 @@ export default class ShareConfigViewModel {
   @Trace showMessage: boolean = false;
   @Trace developerMode: boolean = WGSettingsPrefs.getDeveloperMode();
   @Trace debugShareInfos: ShareDebugRecordInfo[] = [];
-  @Trace tempFilterMode: number = WGSettingsPrefs.getDefaultFilterMode();
+  /** 添加目标列表（黑/白名单）：与配置启用状态解耦，是否启用在配置编辑页修改 */
+  @Trace targetFilterMode: number = WGSettingsPrefs.getDefaultFilterMode();
 
   private storage: LocalStorage | undefined = undefined;
   private session: UIExtensionContentSession | undefined = undefined;
@@ -289,54 +290,46 @@ export default class ShareConfigViewModel {
   }
 
   /**
-   * 获取配置的过滤模式
+   * 获取配置的过滤生效模式（优先显式 appFilterMode，旧配置按数组推断）
    */
   getFilterMode(config: WGDBConf): AppFilterMode {
-    const included = config.conf.inter.includedApplications;
-    const excluded = config.conf.inter.excludedApplications;
-    if (included && included.length > 0) {
-      return AppFilterMode.INCLUDED;
-    }
-    if (excluded && excluded.length > 0) {
-      return AppFilterMode.EXCLUDED;
-    }
-    return AppFilterMode.NONE;
+    const inter = config.conf.inter;
+    return resolveAppFilterMode(inter.appFilterMode, inter.excludedApplications, inter.includedApplications);
   }
 
   /**
-   * 检查包名是否已在配置的过滤列表中
+   * 检查包名是否已在指定目标列表中（黑/白名单独立保留，仅在另一列表中不算重复）
    */
-  isDuplicate(config: WGDBConf, name: string): boolean {
-    const included = config.conf.inter.includedApplications;
+  isDuplicate(config: WGDBConf, name: string, target: AppFilterMode): boolean {
+    if (target === AppFilterMode.INCLUDED) {
+      const included = config.conf.inter.includedApplications;
+      return included !== undefined && included.includes(name);
+    }
     const excluded = config.conf.inter.excludedApplications;
-    if (included && included.includes(name)) {
-      return true;
-    }
-    if (excluded && excluded.includes(name)) {
-      return true;
-    }
-    return false;
+    return excluded !== undefined && excluded.includes(name);
   }
 
   /**
-   * 获取默认过滤模式描述文字
+   * 获取添加目标列表描述文字
    */
-  getDefaultFilterModeText(): string {
-    return this.tempFilterMode === AppFilterMode.INCLUDED ? '白名单' : '黑名单';
+  getTargetFilterModeText(): string {
+    return this.targetFilterMode === AppFilterMode.INCLUDED ? '白名单' : '黑名单';
   }
 
   onConfigSelected(index: number): void {
     this.selectedIndex = index;
     if (index >= 0 && index < this.configs.length) {
-      const config = this.configs[index];
-      if (this.getFilterMode(config) === AppFilterMode.NONE) {
-        this.tempFilterMode = WGSettingsPrefs.getDefaultFilterMode();
-      }
+      // 目标列表默认跟随配置生效模式；未启用时用设置页默认模式
+      const mode = this.getFilterMode(this.configs[index]);
+      this.targetFilterMode = (mode !== AppFilterMode.NONE)
+        ? mode : WGSettingsPrefs.getDefaultFilterMode();
     }
   }
 
   /**
    * 确认添加包名到选中的配置
+   * 目标列表由 targetFilterMode 决定（黑/白名单自选，默认跟随配置生效模式）；
+   * 不改动配置的启用状态（appFilterMode），是否启用去配置编辑页修改
    */
   confirmAdd(): void {
     if (this.previewMode) {
@@ -355,61 +348,53 @@ export default class ShareConfigViewModel {
 
     const config = this.configs[this.selectedIndex];
     const bundleName = this.bundleName;
+    const target = this.targetFilterMode === AppFilterMode.INCLUDED
+      ? AppFilterMode.INCLUDED : AppFilterMode.EXCLUDED;
+    const targetText = target === AppFilterMode.INCLUDED ? '白名单' : '黑名单';
 
-    if (this.isDuplicate(config, bundleName)) {
-      this.showPromptMessage(`包名 "${bundleName}" 已存在于配置 "${config.name}" 的过滤列表中`);
+    if (this.isDuplicate(config, bundleName, target)) {
+      this.showPromptMessage(`包名 "${bundleName}" 已存在于配置 "${config.name}" 的${targetText}中`);
       return;
     }
 
     this.isAdding = true;
     try {
-      const mode = this.getFilterMode(config);
-      // 构建此条目的元数据
-      const meta: AppFilterMeta = {
+      const inter = config.conf.inter;
+      // 旧配置无显式模式：按既有数组物化生效模式（保持旧语义，消除双数组共存的互斥歧义）
+      if (inter.appFilterMode === undefined) {
+        inter.appFilterMode = resolveAppFilterMode(
+          undefined, inter.excludedApplications, inter.includedApplications);
+      }
+      // 追加进目标列表，另一列表原样保留
+      const targetList = target === AppFilterMode.INCLUDED
+        ? (inter.includedApplications ?? []) : (inter.excludedApplications ?? []);
+      targetList.push(bundleName);
+      if (target === AppFilterMode.INCLUDED) {
+        inter.includedApplications = targetList;
+      } else {
+        inter.excludedApplications = targetList;
+      }
+      // 合并元数据（不覆盖另一列表已有 meta）
+      const existingMeta = inter.appFilterMeta ?? {};
+      existingMeta[bundleName] = {
         appName: this.appName.length > 0 ? this.appName : undefined,
         isShared: true,
       };
-
-      if (mode === AppFilterMode.NONE) {
-        if (this.tempFilterMode === AppFilterMode.INCLUDED) {
-          config.conf.inter.includedApplications = [bundleName];
-          LLog.info(TAG, `Auto-enabled whitelist mode for config "${config.name}", added "${bundleName}"`);
-        } else {
-          config.conf.inter.excludedApplications = [bundleName];
-          LLog.info(TAG, `Auto-enabled blacklist mode for config "${config.name}", added "${bundleName}"`);
-        }
-        const newMeta: Record<string, AppFilterMeta> = {};
-        newMeta[bundleName] = meta;
-        config.conf.inter.appFilterMeta = newMeta;
-      } else if (mode === AppFilterMode.EXCLUDED) {
-        const excluded = config.conf.inter.excludedApplications ?? [];
-        excluded.push(bundleName);
-        config.conf.inter.excludedApplications = excluded;
-        // 追加元数据
-        const existingMeta = config.conf.inter.appFilterMeta ?? {};
-        existingMeta[bundleName] = meta;
-        config.conf.inter.appFilterMeta = existingMeta;
-      } else if (mode === AppFilterMode.INCLUDED) {
-        const included = config.conf.inter.includedApplications ?? [];
-        included.push(bundleName);
-        config.conf.inter.includedApplications = included;
-        // 追加元数据
-        const existingMeta = config.conf.inter.appFilterMeta ?? {};
-        existingMeta[bundleName] = meta;
-        config.conf.inter.appFilterMeta = existingMeta;
-      }
+      inter.appFilterMeta = existingMeta;
 
       const allConfigs = WireGuard.helper.config.allConfig();
       if (allConfigs.length > this.selectedIndex) {
         const tableId = allConfigs[this.selectedIndex].id;
         if (tableId !== undefined) {
           WireGuard.helper.config.updateConfig(tableId, config);
-          LLog.info(TAG, `Config "${config.name}" updated in database`);
+          LLog.info(TAG, `Config "${config.name}" updated in database (target=${targetText})`);
         }
       }
 
       const displayName = this.appName.length > 0 ? `${this.appName} (${bundleName})` : bundleName;
-      this.showPromptMessage(`已将 "${displayName}" 添加到配置 "${config.name}"`);
+      const enabledHint = this.getFilterMode(config) === AppFilterMode.NONE
+        ? '，过滤未启用（可在配置中开启）' : '';
+      this.showPromptMessage(`已将 "${displayName}" 添加到配置 "${config.name}" 的${targetText}${enabledHint}`);
 
       setTimeout(() => {
         this.closeSession();

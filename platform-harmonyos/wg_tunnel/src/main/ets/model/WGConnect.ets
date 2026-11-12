@@ -20,6 +20,7 @@ import { vpnExtension } from '@kit.NetworkKit';
 import { LLog } from '../tools/LLog';
 import WGAppException from '../error/WGAppException';
 import { IPAddressArea, PeerConfig, StreamLogMessage } from './entity/napi_entity';
+import { AppFilterMode, resolveAppFilterMode } from './entity/AppFilterMode';
 import { WireGuard } from './WGHelper';
 import { dnsResolveByMode, getDnsMode, getDnsScope } from '../tools/DnsResolve';
 
@@ -254,16 +255,26 @@ export async function makeWGConf2VpnStartConfig(conf: WGDBConf): Promise<WGDevic
    } as PeerConfig
    }))
 
-  // 校验：excludedApplications 和 includedApplications 互斥
+  // 校验：excludedApplications 和 includedApplications 互斥（仅旧数据；显式模式下两份数组可共存）
   validateAppFilterMutualExclusion(conf);
+
+  // 按生效模式只携带对应列表：黑/白名单两份独立保留后，未生效一侧不进 VPN 启动配置
+  const appFilterMode = resolveAppFilterMode(
+    conf.conf.inter.appFilterMode,
+    conf.conf.inter.excludedApplications,
+    conf.conf.inter.includedApplications);
+  const activeExcluded = appFilterMode === AppFilterMode.EXCLUDED
+    ? conf.conf.inter.excludedApplications : undefined;
+  const activeIncluded = appFilterMode === AppFilterMode.INCLUDED
+    ? conf.conf.inter.includedApplications : undefined;
 
   return {
     name: conf.name,
     vpn: {
       vpnIp: conf.conf.inter.ipArea,
       dns: conf.conf.inter.dns,
-      excludedApplications: conf.conf.inter.excludedApplications,
-      includedApplications: conf.conf.inter.includedApplications,
+      excludedApplications: activeExcluded,
+      includedApplications: activeIncluded,
     },
     device: {
       deviceName: conf.name,
@@ -276,9 +287,13 @@ export async function makeWGConf2VpnStartConfig(conf: WGDBConf): Promise<WGDevic
 
 /**
  * 校验 excludedApplications 和 includedApplications 互斥
- * 两者最多只能有一个有值，否则抛出异常
+ * 仅约束无显式 appFilterMode 的旧数据：双数组共存且无法判定生效模式时抛异常；
+ * 显式模式存在时两份数组共存合法（生效一侧由 appFilterMode 决定，编辑保存/分享添加都会写入该字段）
  */
 function validateAppFilterMutualExclusion(conf: WGDBConf): void {
+  if (conf.conf.inter.appFilterMode !== undefined) {
+    return;
+  }
   const excluded = conf.conf.inter.excludedApplications;
   const included = conf.conf.inter.includedApplications;
   const hasExcluded = excluded !== undefined && excluded.length > 0;

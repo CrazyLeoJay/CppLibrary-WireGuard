@@ -23,12 +23,20 @@ import PeerEditConfig from 'wg_tunnel/src/main/ets/model/entity/PeerEditConfig';
 import ClientEditConfig from 'wg_tunnel/src/main/ets/model/entity/ClientEditConfig';
 import Tools from 'wg_tunnel/src/main/ets/tools/tools';
 import WGAppException from 'wg_tunnel/src/main/ets/error/WGAppException';
-import { IPAddress, IPAddressArea, SiteUrlType, WGConfPeer, WGDBConf, getDnsMode, getDnsScope, AppFilterMode, AppFilterItem, AppFilterMeta } from 'wg_tunnel';
+import { IPAddress, IPAddressArea, SiteUrlType, WGConfPeer, WGDBConf, getDnsMode, getDnsScope, AppFilterMode, AppFilterItem, AppFilterMeta, resolveAppFilterMode } from 'wg_tunnel';
 import WGEditConfigParams from '../entity/WGEditConfigParams';
 
 const systemPasteboard: pasteboard.SystemPasteboard = pasteboard.getSystemPasteboard();
 
 const TAG = "创建VPN"
+
+/** 过滤条目行标识自增序号（编辑页 Repeat key 用，防错删） */
+let appFilterUid = 0;
+
+function nextFilterUid(): number {
+  appFilterUid += 1;
+  return appFilterUid;
+}
 
 /**
  * 剪贴板状态枚举
@@ -63,6 +71,20 @@ export default class WGNewConfigViewModel {
     }
   }
 
+  /**
+   * 切换应用过滤模式（模式变更唯一入口）
+   * 黑/白名单草稿独立保留：仅把 filterApps 换指向对应草稿，不清空任何列表；
+   * NONE 时保持 filterApps 原指向（草稿内容保留，重新开启时按模式恢复）
+   */
+  setFilterMode(mode: AppFilterMode): void {
+    if (mode === AppFilterMode.INCLUDED) {
+      this.client.filterApps = this.client.includedDraft;
+    } else if (mode === AppFilterMode.EXCLUDED) {
+      this.client.filterApps = this.client.excludedDraft;
+    }
+    this.client.filterMode = mode;
+  }
+
   async initEditData(params: WGEditConfigParams) {
     LLog.info(TAG, "预填充数据")
     const config = params.config;
@@ -77,25 +99,18 @@ export default class WGNewConfigViewModel {
       .join(",")
     this.client.mtu = config.conf.inter.mtu
 
-    // 加载应用过滤配置
-    const excludedApps = config.conf.inter.excludedApplications;
-    const includedApps = config.conf.inter.includedApplications;
-    const filterMeta = config.conf.inter.appFilterMeta;
-    if (includedApps && includedApps.length > 0) {
-      this.client.filterMode = AppFilterMode.INCLUDED;
-      this.client.filterApps = includedApps.map((name: string): AppFilterItem => {
-        const meta = filterMeta?.[name];
-        return { bundleName: name, appName: meta?.appName, isShared: meta?.isShared };
-      });
-    } else if (excludedApps && excludedApps.length > 0) {
-      this.client.filterMode = AppFilterMode.EXCLUDED;
-      this.client.filterApps = excludedApps.map((name: string): AppFilterItem => {
-        const meta = filterMeta?.[name];
-        return { bundleName: name, appName: meta?.appName, isShared: meta?.isShared };
-      });
+    // 加载应用过滤配置：黑/白名单两份草稿独立构建，互不丢弃
+    const inter = config.conf.inter;
+    const filterMeta = inter.appFilterMeta;
+    this.client.excludedDraft = this.toFilterItems(inter.excludedApplications, filterMeta);
+    this.client.includedDraft = this.toFilterItems(inter.includedApplications, filterMeta);
+    this.client.filterMode = resolveAppFilterMode(
+      inter.appFilterMode, inter.excludedApplications, inter.includedApplications);
+    // filterApps 指向生效模式草稿；NONE 时指向黑名单草稿占位（UI 隐藏列表，开关打开必经 setFilterMode 校正）
+    if (this.client.filterMode === AppFilterMode.INCLUDED) {
+      this.client.filterApps = this.client.includedDraft;
     } else {
-      this.client.filterMode = AppFilterMode.NONE;
-      this.client.filterApps = [];
+      this.client.filterApps = this.client.excludedDraft;
     }
 
     this.peers = config.conf.peers.map((it) => {
@@ -272,7 +287,7 @@ export default class WGNewConfigViewModel {
       }
       const bundleName = ClipboardParser.parseBundleName(text);
       if (bundleName !== undefined && bundleName.length > 0) {
-        this.client.filterApps.push({ bundleName: bundleName, isShared: false });
+        this.client.filterApps.push({ bundleName: bundleName, isShared: false, uid: nextFilterUid() });
         LLog.info(TAG, `addFromClipboard: added bundleName=${bundleName} to filterApps`);
         this.clipboardStatus = ClipboardStatus.HAS_VALUE;
         this.clipboardBundleName = bundleName;
@@ -338,6 +353,19 @@ export default class WGNewConfigViewModel {
   }
 
 
+  /** 将 DB 包名数组转为编辑态条目（合并元数据） */
+  private toFilterItems(names?: string[], filterMeta?: Record<string, AppFilterMeta>): AppFilterItem[] {
+    return (names ?? []).map((name: string): AppFilterItem => {
+      const meta = filterMeta?.[name];
+      return { bundleName: name, appName: meta?.appName, isShared: meta?.isShared, uid: nextFilterUid() };
+    });
+  }
+
+  /** 新增一条空的过滤条目（行标识在创建时分配，保证 Repeat key 唯一稳定） */
+  addFilterApp(): void {
+    this.client.filterApps.push({ bundleName: '', isShared: false, uid: nextFilterUid() });
+  }
+
   /**
    * 检查参数并且构建保存实体
    * @returns
@@ -382,41 +410,17 @@ export default class WGNewConfigViewModel {
     }
     const dbPeers = await Promise.all(this.peers.map((it) => this.checkForPeer(it)));
 
-    // 根据 filterMode 构建过滤字段，确保互斥
-    let excludedApplications: string[] | undefined = undefined;
-    let includedApplications: string[] | undefined = undefined;
-    let appFilterMeta: Record<string, AppFilterMeta> | undefined = undefined;
-    if (this.client.filterMode === AppFilterMode.EXCLUDED) {
-      const items = this.client.filterApps
-        .filter((it) => it.bundleName.trim().length > 0);
-      if (items.length > 0) {
-        excludedApplications = items.map((it) => it.bundleName.trim());
-        const meta: Record<string, AppFilterMeta> = {};
-        for (const item of items) {
-          if (item.appName || item.isShared) {
-            meta[item.bundleName.trim()] = { appName: item.appName, isShared: item.isShared };
-          }
-        }
-        if (Object.keys(meta).length > 0) {
-          appFilterMeta = meta;
-        }
-      }
-    } else if (this.client.filterMode === AppFilterMode.INCLUDED) {
-      const items = this.client.filterApps
-        .filter((it) => it.bundleName.trim().length > 0);
-      if (items.length > 0) {
-        includedApplications = items.map((it) => it.bundleName.trim());
-        const meta: Record<string, AppFilterMeta> = {};
-        for (const item of items) {
-          if (item.appName || item.isShared) {
-            meta[item.bundleName.trim()] = { appName: item.appName, isShared: item.isShared };
-          }
-        }
-        if (Object.keys(meta).length > 0) {
-          appFilterMeta = meta;
-        }
-      }
-    }
+    // 黑/白名单两份草稿独立序列化（互不清空，未编辑一侧原样保留），
+    // 生效模式显式保存：NONE 时数组保留但 VPN 连接不启用过滤
+    const excludedItems = this.client.excludedDraft
+      .filter((it) => it.bundleName.trim().length > 0);
+    const includedItems = this.client.includedDraft
+      .filter((it) => it.bundleName.trim().length > 0);
+    const excludedApplications = excludedItems.length > 0
+      ? excludedItems.map((it) => it.bundleName.trim()) : undefined;
+    const includedApplications = includedItems.length > 0
+      ? includedItems.map((it) => it.bundleName.trim()) : undefined;
+    const appFilterMeta = makeAppFilterMeta(excludedItems, includedItems);
 
     return {
       name: this.client.deviceName,
@@ -429,6 +433,7 @@ export default class WGNewConfigViewModel {
           dns: dns,
           excludedApplications: excludedApplications,
           includedApplications: includedApplications,
+          appFilterMode: this.client.filterMode,
           appFilterMeta: appFilterMeta,
         },
         peers: dbPeers,
@@ -485,6 +490,21 @@ function normalizeKeepaliveInterval(value: string): number {
     return 0
   }
   return parsed
+}
+
+/**
+ * 合并黑/白名单草稿的元数据（key=bundleName；同一包名两份列表共存时保留一份）
+ */
+function makeAppFilterMeta(...itemGroups: AppFilterItem[][]): Record<string, AppFilterMeta> | undefined {
+  const meta: Record<string, AppFilterMeta> = {};
+  for (const items of itemGroups) {
+    for (const item of items) {
+      if (item.appName || item.isShared) {
+        meta[item.bundleName.trim()] = { appName: item.appName, isShared: item.isShared };
+      }
+    }
+  }
+  return Object.keys(meta).length > 0 ? meta : undefined;
 }
 
 class InputRegex {
