@@ -112,13 +112,18 @@ namespace WireGuard {
         }
 
         IPAddress parseIPAddress(const std::string &ipStr) {
+            // 兼容本应用历史版本导出的带方括号 IPv6（如 [fd00::2]），剥括号后再判定
+            std::string stripped = ipStr;
+            if (stripped.size() >= 2 && stripped.front() == '[' && stripped.back() == ']') {
+                stripped = stripped.substr(1, stripped.size() - 2);
+            }
             IPAddress addr{};
-            if (isIPv4(ipStr)) {
+            if (isIPv4(stripped)) {
                 addr.family = IPAddress::IPv4;
-                inet_pton(AF_INET, ipStr.c_str(), &addr.ip.ipv4);
-            } else if (isIPv6(ipStr)) {
+                inet_pton(AF_INET, stripped.c_str(), &addr.ip.ipv4);
+            } else if (isIPv6(stripped)) {
                 addr.family = IPAddress::IPv6;
-                inet_pton(AF_INET6, ipStr.c_str(), addr.ip.ipv6);
+                inet_pton(AF_INET6, stripped.c_str(), addr.ip.ipv6);
             }
             return addr;
         }
@@ -128,9 +133,21 @@ namespace WireGuard {
             if (ip.family == IPAddress::IPv4) {
                 inet_ntop(AF_INET, &ip.ip.ipv4, buffer, sizeof(buffer));
             } else {
-                inet_ntop(AF_INET6, ip.ip.ipv6, buffer, sizeof(buffer));
+                inet_ntop(AF_INET6, &ip.ip.ipv6, buffer, sizeof(buffer));
             }
             return std::string(buffer);
+        }
+
+        /**
+         * IpAddressArea 序列化为官方 conf 片段（无方括号，IPv6 为裸地址）
+         * 与 IpAddressArea::toIpStr() 的区别：后者经 IPAddress::toIpStr() 会给 IPv6 加 []
+         */
+        static std::string ipAreaToStr(const IpAddressArea &area) {
+            if (area.cidr >= 0) {
+                return ipToStr(area.address) + "/" + std::to_string(area.cidr);
+            }
+            // cidr为-1表示没有掩码，只输出IP，不补默认掩码
+            return ipToStr(area.address);
         }
 
         WebSitePoint endpointForDomainOrIpStr(const std::string &endpointStr) {
@@ -329,12 +346,18 @@ namespace WireGuard {
                 throw WGException("Interface PrivateKey 不能为空");
             }
 
-            if (conf.inter.ipArea.address == IPAddress{}) {
+            if (conf.inter.ipAreas.empty()) {
                 throw WGException("Interface Address 不能为空");
             }
 
-            if (conf.inter.ipArea.cidr != -1 && !isValidCIDR(conf.inter.ipArea.cidr, conf.inter.ipArea.address.family)) {
-                throw WGException("Interface Address CIDR 无效，IPv4 范围应为 0-32，IPv6 范围应为 0-128");
+            for (const auto &ipArea: conf.inter.ipAreas) {
+                if (ipArea.address == IPAddress{}) {
+                    throw WGException("Interface Address 不能为空");
+                }
+
+                if (ipArea.cidr != -1 && !isValidCIDR(ipArea.cidr, ipArea.address.family)) {
+                    throw WGException("Interface Address CIDR 无效，IPv4 范围应为 0-32，IPv6 范围应为 0-128");
+                }
             }
 
             for (const auto &dns: conf.inter.dns) {
@@ -458,14 +481,19 @@ namespace WireGuard {
                     if (key == "PrivateKey") {
                         conf.inter.privateKey = crypto::base642Bin32Array(value);
                     } else if (key == "Address") {
-                        size_t slashPos = value.find('/');
-                        if (slashPos != std::string::npos) {
-                            std::string ipStr = value.substr(0, slashPos);
-                            conf.inter.ipArea.address = parseIPAddress(ipStr);
-                            conf.inter.ipArea.cidr = std::stoi(value.substr(slashPos + 1));
-                        } else {
-                            // 没有掩码属于正常情况，只解析IP，cidr保持-1表示没有掩码
-                            conf.inter.ipArea.address = parseIPAddress(value);
+                        // 官方 conf 的 Address 支持逗号分隔多地址（v4/v6 双栈），split 已对每段 trim
+                        std::vector<std::string> addrList = split(value, ',');
+                        for (const auto &addrStr: addrList) {
+                            IpAddressArea area{};
+                            size_t slashPos = addrStr.find('/');
+                            if (slashPos != std::string::npos) {
+                                area.address = parseIPAddress(addrStr.substr(0, slashPos));
+                                area.cidr = std::stoi(addrStr.substr(slashPos + 1));
+                            } else {
+                                // 没有掩码属于正常情况，只解析IP，cidr保持-1表示没有掩码
+                                area.address = parseIPAddress(addrStr);
+                            }
+                            conf.inter.ipAreas.push_back(area);
                         }
                     } else if (key == "DNS") {
                         std::vector<std::string> dnsList = split(value, ',');
@@ -527,7 +555,18 @@ namespace WireGuard {
             drc.client.device_name = conf.inter.configName;
             std::memcpy(drc.client.private_key.data(), conf.inter.privateKey.data(), PRIVATE_KEY_LEN);
             drc.client.listener_port = conf.inter.ListenPort;
-            drc.client.bind_address = std::make_shared<IPAddress>(conf.inter.ipArea.address);
+            // 绑定地址取首个 IPv4（无 v4 则首个地址），保持旧单地址行为
+            std::shared_ptr<IPAddress> bindAddress{};
+            for (const auto &ipArea: conf.inter.ipAreas) {
+                if (ipArea.address.family == IPAddress::IPv4) {
+                    bindAddress = std::make_shared<IPAddress>(ipArea.address);
+                    break;
+                }
+            }
+            if (!bindAddress && !conf.inter.ipAreas.empty()) {
+                bindAddress = std::make_shared<IPAddress>(conf.inter.ipAreas[0].address);
+            }
+            drc.client.bind_address = bindAddress;
             drc.client.excludedApplications = conf.inter.excludedApplications;
             drc.client.includedApplications = conf.inter.includedApplications;
 
@@ -565,14 +604,19 @@ namespace WireGuard {
             std::string str = "[Interface]";
             const auto inter = conf.inter;
             str += "\nPrivateKey=" + crypto::bin32Array2Base64(inter.privateKey);
-            str += "\nAddress=" + inter.ipArea.toIpStr();
+            // 官方格式：多地址逗号连接，IPv6 为无方括号裸地址
+            str += "\nAddress=";
+            for (size_t i = 0; i < inter.ipAreas.size(); ++i) {
+                if (i > 0) str += ",";
+                str += ipAreaToStr(inter.ipAreas[i]);
+            }
 
             if (!inter.dns.empty()) {
                 str += "\nDNS=";
                 int i = 0;
                 for (auto dn: inter.dns) {
                     if (i > 0) str += ",";
-                    str += dn.toIpStr();
+                    str += ipToStr(dn);
                     ++i;
                 }
             }
@@ -619,7 +663,7 @@ namespace WireGuard {
                 int i = 0;
                 for (const auto &ip: peer.allowedIPs) {
                     if (i > 0) str += ",";
-                    str += ip.toIpStr();
+                    str += ipAreaToStr(ip);
                     ++i;
                 }
             }

@@ -65,7 +65,7 @@ namespace WireGuard {
         struct WGConfInterface {
             std::string configName{};
             WGKey privateKey;
-            IpAddressArea ipArea;
+            std::vector<IpAddressArea> ipAreas; // 接口地址（官方 conf 的 Address 支持逗号分隔多地址，v4/v6 双栈）
             std::vector<IPAddress> dns;
             std::shared_ptr<uint32_t> ListenPort{nullptr}; // 监听端口
             std::shared_ptr<uint32_t> mtu{nullptr}; // 设置网络接口的最大传输单元（MTU）
@@ -114,6 +114,12 @@ namespace WireGuard {
         IPAddress ipAddressForIpv4(const std::string &ipStr);
 
         IPAddress ipAddressForIpv6(const std::string &ipStr);
+
+        /**
+         * 转为无方括号的 IP 文本（官方 conf 格式：Address/DNS/AllowedIPs 均为裸 IPv6）
+         * 注意与 IPAddress::toIpStr() 区分：后者对 IPv6 加 []，仅用于端点展示（[v6]:port）
+         */
+        std::string ipToStr(const IPAddress &ip);
 
         /**
          * 根据输入的域名或IP字符串（可附带端口）解析出 WebSitePoint

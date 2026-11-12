@@ -91,11 +91,151 @@ PersistentKeepalive = 25
 // Address 不带掩码属于正常情况：IP正常解析，cidr保持-1，回写时不补默认掩码
 TEST(tools_conf, address_without_cidr_is_normal) {
     const auto config = WireGuard::Tools::readConfFileToEntity(no_cidr_conf);
-    EXPECT_EQ(config.inter.ipArea.address.toIpStr(), "10.0.0.2");
-    EXPECT_EQ(config.inter.ipArea.cidr, -1);
+    ASSERT_EQ(config.inter.ipAreas.size(), 1u);
+    EXPECT_EQ(config.inter.ipAreas[0].address.toIpStr(), "10.0.0.2");
+    EXPECT_EQ(config.inter.ipAreas[0].cidr, -1);
 
     const auto str = WireGuard::Tools::wgConfToOfficialConfigStr(config);
     EXPECT_NE(str.find("Address=10.0.0.2\n"), std::string::npos);
+}
+
+// ========== Interface Address IPv6 / 双栈多地址 ==========
+
+// 单 IPv6 地址（无方括号，官方格式）
+TEST(tools_conf, address_ipv6_single) {
+    const char* conf = R"(
+[Interface]
+PrivateKey = CKvZGm8S0HoQUwvUIsZ8wd39Bqt/5Z5vaJNuKX4LHGI=
+Address = fd00::2/64
+DNS = 240e:56::8888
+[Peer]
+PublicKey = sMDHZrFHvyZKaYe1NYCy9+r2iR2DSQlcIFVFpeAh32A=
+Endpoint = [2001:db8::1]:51820
+AllowedIPs = ::/0
+PersistentKeepalive = 25
+)";
+    const auto config = WireGuard::Tools::readConfFileToEntity(conf);
+    ASSERT_EQ(config.inter.ipAreas.size(), 1u);
+    EXPECT_EQ(config.inter.ipAreas[0].address.family, WireGuard::IPAddress::IPv6);
+    EXPECT_EQ(WireGuard::Tools::ipToStr(config.inter.ipAreas[0].address), "fd00::2");
+    EXPECT_EQ(config.inter.ipAreas[0].cidr, 64);
+
+    const auto str = WireGuard::Tools::wgConfToOfficialConfigStr(config);
+    // 导出为官方格式：Address/DNS/AllowedIPs 无方括号
+    EXPECT_NE(str.find("Address=fd00::2/64\n"), std::string::npos);
+    EXPECT_NE(str.find("DNS=240e:56::8888\n"), std::string::npos);
+    EXPECT_NE(str.find("AllowedIPs=::/0\n"), std::string::npos);
+    EXPECT_EQ(str.find("[fd00::2]"), std::string::npos);
+    EXPECT_EQ(str.find("[240e:56::8888]"), std::string::npos);
+}
+
+// 双栈多地址（v4 + v6 逗号分隔，含空格）
+TEST(tools_conf, address_dual_stack_comma_separated) {
+    const char* conf = R"(
+[Interface]
+PrivateKey = CKvZGm8S0HoQUwvUIsZ8wd39Bqt/5Z5vaJNuKX4LHGI=
+Address = 10.0.0.2/24, fd00::2/64
+DNS = 8.8.8.8, 240e:56::8888
+[Peer]
+PublicKey = sMDHZrFHvyZKaYe1NYCy9+r2iR2DSQlcIFVFpeAh32A=
+Endpoint = [2001:db8::1]:51820
+AllowedIPs = 0.0.0.0/0, ::/0
+PersistentKeepalive = 25
+)";
+    const auto config = WireGuard::Tools::readConfFileToEntity(conf);
+    ASSERT_EQ(config.inter.ipAreas.size(), 2u);
+    EXPECT_EQ(WireGuard::Tools::ipToStr(config.inter.ipAreas[0].address), "10.0.0.2");
+    EXPECT_EQ(config.inter.ipAreas[0].cidr, 24);
+    EXPECT_EQ(WireGuard::Tools::ipToStr(config.inter.ipAreas[1].address), "fd00::2");
+    EXPECT_EQ(config.inter.ipAreas[1].cidr, 64);
+
+    // v6 DNS 与 v6 AllowedIPs 同步可解析
+    ASSERT_EQ(config.inter.dns.size(), 2u);
+    EXPECT_EQ(WireGuard::Tools::ipToStr(config.inter.dns[1]), "240e:56::8888");
+    ASSERT_EQ(config.peers.size(), 1u);
+    ASSERT_EQ(config.peers[0].allowedIPs.size(), 2u);
+    EXPECT_EQ(config.peers[0].allowedIPs[1].cidr, 0);
+    EXPECT_EQ(config.peers[0].allowedIPs[1].address.family, WireGuard::IPAddress::IPv6);
+
+    const auto str = WireGuard::Tools::wgConfToOfficialConfigStr(config);
+    EXPECT_NE(str.find("Address=10.0.0.2/24,fd00::2/64\n"), std::string::npos);
+    EXPECT_NE(str.find("DNS=8.8.8.8,240e:56::8888\n"), std::string::npos);
+    EXPECT_NE(str.find("AllowedIPs=0.0.0.0/0,::/0\n"), std::string::npos);
+    // Endpoint 的 [v6]:port 为官方格式必须保留方括号
+    EXPECT_NE(str.find("Endpoint=[2001:db8::1]:51820"), std::string::npos);
+}
+
+// 历史版本导出的带方括号 IPv6 Address/DNS/AllowedIPs 可兼容解析（剥括号）
+TEST(tools_conf, address_ipv6_bracket_legacy_compatible) {
+    const char* conf = R"(
+[Interface]
+PrivateKey = CKvZGm8S0HoQUwvUIsZ8wd39Bqt/5Z5vaJNuKX4LHGI=
+Address = [fd00::2]/64
+DNS = [240e:56::8888]
+[Peer]
+PublicKey = sMDHZrFHvyZKaYe1NYCy9+r2iR2DSQlcIFVFpeAh32A=
+Endpoint = [2001:db8::1]:51820
+AllowedIPs = [fd00::]/64
+PersistentKeepalive = 25
+)";
+    const auto config = WireGuard::Tools::readConfFileToEntity(conf);
+    ASSERT_EQ(config.inter.ipAreas.size(), 1u);
+    EXPECT_EQ(WireGuard::Tools::ipToStr(config.inter.ipAreas[0].address), "fd00::2");
+    EXPECT_EQ(config.inter.ipAreas[0].cidr, 64);
+    ASSERT_EQ(config.inter.dns.size(), 1u);
+    EXPECT_EQ(WireGuard::Tools::ipToStr(config.inter.dns[0]), "240e:56::8888");
+    ASSERT_EQ(config.peers[0].allowedIPs.size(), 1u);
+    EXPECT_EQ(WireGuard::Tools::ipToStr(config.peers[0].allowedIPs[0].address), "fd00::");
+
+    // 再导出为无括号官方格式
+    const auto str = WireGuard::Tools::wgConfToOfficialConfigStr(config);
+    EXPECT_NE(str.find("Address=fd00::2/64\n"), std::string::npos);
+}
+
+// 双栈配置 round-trip：解析→序列化→再解析，地址族/掩码/文本完全一致
+TEST(tools_conf, address_dual_stack_round_trip) {
+    const char* conf = R"(
+[Interface]
+PrivateKey = CKvZGm8S0HoQUwvUIsZ8wd39Bqt/5Z5vaJNuKX4LHGI=
+Address = 10.0.0.2/24, fd00::2/64
+DNS = 8.8.8.8, 240e:56::8888
+[Peer]
+PublicKey = sMDHZrFHvyZKaYe1NYCy9+r2iR2DSQlcIFVFpeAh32A=
+Endpoint = your.server.com:51820
+AllowedIPs = 0.0.0.0/0, ::/0
+PersistentKeepalive = 25
+)";
+    const auto first = WireGuard::Tools::readConfFileToEntity(conf);
+    const auto str = WireGuard::Tools::wgConfToOfficialConfigStr(first);
+    const auto second = WireGuard::Tools::readConfFileToEntity(str);
+
+    ASSERT_EQ(second.inter.ipAreas.size(), first.inter.ipAreas.size());
+    for (size_t i = 0; i < first.inter.ipAreas.size(); ++i) {
+        EXPECT_EQ(WireGuard::Tools::ipToStr(second.inter.ipAreas[i].address),
+                  WireGuard::Tools::ipToStr(first.inter.ipAreas[i].address));
+        EXPECT_EQ(second.inter.ipAreas[i].cidr, first.inter.ipAreas[i].cidr);
+    }
+    const auto str2 = WireGuard::Tools::wgConfToOfficialConfigStr(second);
+    EXPECT_EQ(str, str2);
+}
+
+// 双栈场景 bind_address 取首个 IPv4（无 v4 时取首个）
+TEST(tools_conf, dual_stack_bind_address_prefers_ipv4) {
+    const char* conf = R"(
+[Interface]
+PrivateKey = CKvZGm8S0HoQUwvUIsZ8wd39Bqt/5Z5vaJNuKX4LHGI=
+Address = fd00::2/64, 10.0.0.2/24
+DNS = 8.8.8.8
+[Peer]
+PublicKey = sMDHZrFHvyZKaYe1NYCy9+r2iR2DSQlcIFVFpeAh32A=
+Endpoint = 1.2.3.4:51820
+AllowedIPs = 0.0.0.0/0
+PersistentKeepalive = 25
+)";
+    const auto config = WireGuard::Tools::readConfFileToEntity(conf);
+    const auto drc = WireGuard::Tools::wgConfToDeviceRegisterConfig(config);
+    ASSERT_NE(drc.client.bind_address, nullptr);
+    EXPECT_EQ(WireGuard::Tools::ipToStr(*drc.client.bind_address), "10.0.0.2");
 }
 
 // ========== 应用过滤配置（ExcludedApplications / IncludedApplications）边界测试 ==========
