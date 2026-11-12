@@ -75,6 +75,10 @@ namespace NapiTools {
             if (ns != napi_ok) {
                 THROW_WG_EXCEPTION("readIpAddress方法：获取isIpv4布尔值失败，napi_get_value_bool返回错误码=%d", ns);
             }
+            // 防御性处理：去除 IPv6 地址两端的方括号（历史导入数据可能存有 [fd00::2] 格式）
+            if (ipStr.size() >= 2 && ipStr.front() == '[' && ipStr.back() == ']') {
+                ipStr = ipStr.substr(1, ipStr.size() - 2);
+            }
             if (isIpv4) {
                 return WireGuard::Tools::ipAddressForIpv4(ipStr);
             } else {
@@ -103,7 +107,8 @@ namespace NapiTools {
             if (ns != napi_ok) {
                 THROW_WG_EXCEPTION("readIpAddressArea方法：获取cidr整数值失败，napi_get_value_int32返回错误码=%d", ns);
             }
-            ipArea.cidr = static_cast<uint8_t>(cidr);
+            // cidr 为 int（-1 表示无掩码）；越界值原 uint8_t 截断会变 255，改为范围外一律按无掩码处理
+            ipArea.cidr = (cidr >= 0 && cidr <= 128) ? cidr : -1;
             return ipArea;
         }
 
@@ -144,14 +149,58 @@ namespace NapiTools {
             auto privateKeyStr = getPropString(env, obj, "privateKey");
             inter.privateKey = WireGuard::crypto::base642Bin32Array(privateKeyStr);
 
-            napi_value nvIpArea;
-            napi_status ns = napi_get_named_property(env, obj, "ipArea", &nvIpArea);
+            // 接口地址：新格式 ipAreas 数组（v4/v6 多地址双栈）；旧格式单 ipArea 兼容
+            napi_value nvIpAreas;
+            napi_status ns = napi_get_named_property(env, obj, "ipAreas", &nvIpAreas);
             if (ns != napi_ok) {
                 THROW_WG_EXCEPTION(
-                    "readWGConfInterface方法：获取属性ipArea失败，napi_get_named_property返回错误码=%d", ns
+                    "readWGConfInterface方法：获取属性ipAreas失败，napi_get_named_property返回错误码=%d", ns
                 );
             }
-            inter.ipArea = readIpAddressArea(env, nvIpArea);
+            napi_valuetype ipAreasType;
+            ns = napi_typeof(env, nvIpAreas, &ipAreasType);
+            if (ns != napi_ok) {
+                THROW_WG_EXCEPTION("readWGConfInterface方法：获取ipAreas类型失败，napi_typeof返回错误码=%d", ns);
+            }
+            if (ipAreasType == napi_object) {
+                bool ipAreasIsArray = false;
+                ns = napi_is_array(env, nvIpAreas, &ipAreasIsArray);
+                if (ns != napi_ok) {
+                    THROW_WG_EXCEPTION(
+                        "readWGConfInterface方法：判定ipAreas是否数组失败，napi_is_array返回错误码=%d", ns
+                    );
+                }
+                if (ipAreasIsArray) {
+                    uint32_t ipAreasLen;
+                    ns = napi_get_array_length(env, nvIpAreas, &ipAreasLen);
+                    if (ns != napi_ok) {
+                        THROW_WG_EXCEPTION(
+                            "readWGConfInterface方法：获取ipAreas数组长度失败，napi_get_array_length返回错误码=%d", ns
+                        );
+                    }
+                    for (uint32_t i = 0; i < ipAreasLen; ++i) {
+                        napi_value nvItem;
+                        ns = napi_get_element(env, nvIpAreas, i, &nvItem);
+                        if (ns != napi_ok) {
+                            THROW_WG_EXCEPTION(
+                                "readWGConfInterface方法：获取ipAreas数组元素失败，索引=%d，napi_get_element返回错误码=%d",
+                                i, ns
+                            );
+                        }
+                        inter.ipAreas.push_back(readIpAddressArea(env, nvItem));
+                    }
+                }
+            }
+            if (inter.ipAreas.empty()) {
+                napi_value nvIpArea;
+                ns = napi_get_named_property(env, obj, "ipArea", &nvIpArea);
+                if (ns != napi_ok) {
+                    THROW_WG_EXCEPTION(
+                        "readWGConfInterface方法：获取属性ipArea失败，napi_get_named_property返回错误码=%d", ns
+                    );
+                }
+                inter.ipAreas.push_back(readIpAddressArea(env, nvIpArea));
+            }
 
             napi_value nvDns;
             ns = napi_get_named_property(env, obj, "dns", &nvDns);
@@ -361,7 +410,9 @@ namespace NapiTools {
             }
 
             napi_value nvIp;
-            auto ipStr = ipAddress.toIpStr();
+            // 官方 conf 语义：Address/DNS/AllowedIPs 的 IPv6 为无方括号裸地址
+            // （IPAddress::toIpStr 的方括号仅用于端点展示，本函数不服务端点链路）
+            auto ipStr = WireGuard::Tools::ipToStr(ipAddress);
             ns = napi_create_string_utf8(env, ipStr.c_str(), ipStr.length(), &nvIp);
             if (ns != napi_ok) {
                 THROW_WG_EXCEPTION("createIpAddress方法：创建IP字符串失败，napi_create_string_utf8返回错误码=%d", ns);
@@ -455,12 +506,39 @@ namespace NapiTools {
                 );
             }
 
-            napi_value nvIpArea = createIpAddressArea(env, inter.ipArea);
-            ns = napi_set_named_property(env, result, "ipArea", nvIpArea);
+            // 接口地址数组（v4/v6 多地址双栈）
+            napi_value nvIpAreas;
+            ns = napi_create_array(env, &nvIpAreas);
             if (ns != napi_ok) {
                 THROW_WG_EXCEPTION(
-                    "createWGConfInterface方法：设置ipArea属性失败，napi_set_named_property返回错误码=%d", ns
+                    "createWGConfInterface方法：创建ipAreas数组失败，napi_create_array返回错误码=%d", ns
                 );
+            }
+            uint32_t ipAreasLen = static_cast<uint32_t>(inter.ipAreas.size());
+            for (uint32_t i = 0; i < ipAreasLen; ++i) {
+                napi_value nvItem = createIpAddressArea(env, inter.ipAreas[i]);
+                ns = napi_set_element(env, nvIpAreas, i, nvItem);
+                if (ns != napi_ok) {
+                    THROW_WG_EXCEPTION(
+                        "createWGConfInterface方法：设置ipAreas数组元素失败，索引=%d，napi_set_element返回错误码=%d", i, ns
+                    );
+                }
+            }
+            ns = napi_set_named_property(env, result, "ipAreas", nvIpAreas);
+            if (ns != napi_ok) {
+                THROW_WG_EXCEPTION(
+                    "createWGConfInterface方法：设置ipAreas属性失败，napi_set_named_property返回错误码=%d", ns
+                );
+            }
+            // 兼容旧版 App：单 ipArea 输出首个地址（v4 优先在保存侧保证，这里取数组首元素）
+            if (!inter.ipAreas.empty()) {
+                napi_value nvIpArea = createIpAddressArea(env, inter.ipAreas[0]);
+                ns = napi_set_named_property(env, result, "ipArea", nvIpArea);
+                if (ns != napi_ok) {
+                    THROW_WG_EXCEPTION(
+                        "createWGConfInterface方法：设置ipArea属性失败，napi_set_named_property返回错误码=%d", ns
+                    );
+                }
             }
 
             napi_value nvDnses;

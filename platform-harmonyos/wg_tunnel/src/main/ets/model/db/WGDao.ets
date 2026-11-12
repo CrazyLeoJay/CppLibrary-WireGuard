@@ -34,19 +34,22 @@ export default class WGDao {
 
   allConfig(qw?: QueryWhere): WgConfigTable[] {
     const orm = this.orm.query(WgConfigTable)
-    if (qw) {
-      const sort = (qw.sortAsc ?? false) ? 'asc' : 'desc'
-      const column = qw.sortColumn ?? "createdAt"
-      orm.orderBy(column, sort)
-    } else {
-      orm.orderBy("createdAt", 'desc')
-    }
+    // 排序参数缺省时保持 createdAt 倒序（既有行为）
+    const sort = (qw?.sortAsc ?? false) ? 'asc' : 'desc'
+    const column = qw?.sortColumn ?? "createdAt"
+    orm.orderBy(column, sort)
     return orm.find()
   }
 
-  allDBConfig(): WGDBConf[] {
+  /**
+   * 全量配置（JSON 反序列化，过滤空行）
+   * @param qw 排序参数（可选）；分享页等列表传入与主页一致的偏好保证两端同序
+   */
+  allDBConfig(qw?: QueryWhere): WGDBConf[] {
+    const sort = (qw?.sortAsc ?? false) ? 'asc' : 'desc'
+    const column = qw?.sortColumn ?? "createdAt"
     return this.orm.query(WgConfigTable)
-      .orderBy("createdAt", 'desc')
+      .orderBy(column, sort)
       .find()
       .filter((it) => {
         return it.config && it.config.length > 0
@@ -112,7 +115,7 @@ export default class WGDao {
   }
 }
 
-interface QueryWhere {
+export interface QueryWhere {
   sortAsc?: boolean,
   sortColumn?: SortColumnName, // 排序行
 }

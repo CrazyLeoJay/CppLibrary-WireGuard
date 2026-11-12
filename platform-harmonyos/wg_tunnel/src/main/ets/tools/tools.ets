@@ -16,12 +16,52 @@
  */
 import WGAppException from '../error/WGAppException';
 import { LLog } from './LLog';
-import { WebSitePoint, SiteUrlType, IPAddressArea } from '../model/entity/napi_entity';
+import { WebSitePoint, SiteUrlType, IPAddressArea, WGConfInterface } from '../model/entity/napi_entity';
 import { WireGuard } from '../model/WGHelper';
 
 export default class Tools {
   static isBlank(content?: string): boolean {
     return !content || content.trim().length == 0
+  }
+
+  /**
+   * 读取配置的接口地址列表
+   * 新格式 ipAreas 数组优先；旧配置缺省时回退单 ipArea；均无返回空数组
+   */
+  static getIpAreas(inter?: WGConfInterface): IPAddressArea[] {
+    if (!inter) {
+      return [];
+    }
+    if (inter.ipAreas && inter.ipAreas.length > 0) {
+      return inter.ipAreas;
+    }
+    if (inter.ipArea) {
+      return [inter.ipArea];
+    }
+    return [];
+  }
+
+  /**
+   * 解析逗号分隔的多地址输入（v4/v6 双栈，如 "10.0.0.2/24, fd00::2/64"）
+   * 逐个校验合法性；限制最多 2 条且 IPv4/IPv6 各一条
+   */
+  static async readIpAreaList(content: string): Promise<IPAddressArea[]> {
+    const parts = content.split(',').map((it) => it.trim()).filter((it) => it.length > 0);
+    if (parts.length === 0) {
+      throw new WGAppException('局域网IP地址不能为空');
+    }
+    const areas: IPAddressArea[] = [];
+    for (const part of parts) {
+      areas.push(await Tools.readIpArea(part));
+    }
+    if (areas.length > 2) {
+      throw new WGAppException('局域网IP地址最多配置 2 个（IPv4 与 IPv6 各一个）');
+    }
+    const ipv4Count = areas.filter((it) => it.address.isIpv4).length;
+    if (ipv4Count > 1 || (areas.length - ipv4Count) > 1) {
+      throw new WGAppException('局域网IP地址最多配置 2 个（IPv4 与 IPv6 各一个）');
+    }
+    return areas;
   }
 
 
@@ -87,7 +127,7 @@ export default class Tools {
    * 移除 IPv6 地址外的中括号
    * 如 [::1] -> ::1
    */
-  private static stripBrackets(ip: string): string {
+  static stripBrackets(ip: string): string {
     if (ip.startsWith("[") && ip.endsWith("]")) {
       return ip.substring(1, ip.length - 1);
     }

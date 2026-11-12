@@ -38,6 +38,12 @@ function nextFilterUid(): number {
   return appFilterUid;
 }
 
+/** IPAddressArea 转输入框文本（无掩码省略斜杠，避免输出 ip/-1） */
+function ipAreaToText(area: IPAddressArea): string {
+  return (area.cidr != undefined && area.cidr >= 0)
+    ? `${area.address.ip}/${area.cidr}` : area.address.ip;
+}
+
 /**
  * 剪贴板状态枚举
  */
@@ -100,7 +106,9 @@ export default class WGNewConfigViewModel {
     this.client.privateKey = config.conf.inter.privateKey
     this.client.publicKey = await WireGuard.genPublicKey(config.conf.inter.privateKey);
     this.client.listenerPort = config.conf.inter.listenerPort
-    this.client.vpnAddress = `${config.conf.inter.ipArea.address.ip}/${config.conf.inter.ipArea.cidr}`
+    // 接口地址回填：ipAreas 数组优先（v4/v6 双栈），逗号分隔；旧配置回退单 ipArea
+    this.client.vpnAddress = Tools.getIpAreas(config.conf.inter)
+      .map((it) => ipAreaToText(it)).join(",")
     this.client.dnsIps = config.conf.inter.dns?.map((it) => it.ip)
       .join(",")
     this.client.mtu = config.conf.inter.mtu
@@ -432,26 +440,23 @@ export default class WGNewConfigViewModel {
       throw new WGAppException("本地公钥格式异常")
     }
 
-    let ipAddress: IPAddressArea
-    ipAddress = await Tools.readIpArea(this.client.vpnAddress!)
+    // 接口地址：逗号分隔多地址（v4/v6 双栈，最多各一）；旧单地址字段双写首个 IPv4 兼容旧版 App
+    const ipAreas = await Tools.readIpAreaList(this.client.vpnAddress!);
+    const primaryIpArea = ipAreas.find((it: IPAddressArea) => it.address.isIpv4) ?? ipAreas[0];
 
     let dns: IPAddress[] = []
-    if (this.client.dnsIps?.length ?? 0 > 0) {
-      const dnsIps = this.client.dnsIps!;
-      if (dnsIps.includes(",")) {
-        dns = await Promise.all(dnsIps.split(",").map(async (it) => {
-          return {
-            ip: it.trim(),
-            isIpv4: await WireGuard.Tools.isIpv4(it.trim())
-          } as IPAddress
-        })
-        )
-      } else {
-        dns.push({
-          ip: dnsIps.trim(),
-          isIpv4: await WireGuard.Tools.isIpv4(dnsIps.trim())
-        })
-      }
+    const dnsInput = this.client.dnsIps?.trim() ?? '';
+    const dnsParts = dnsInput.length > 0
+      ? dnsInput.split(",").map((it) => it.trim()).filter((it) => it.length > 0) : [];
+    if (dnsParts.length > 0) {
+      // DNS 必须是合法 IPv4/IPv6 地址（原先非法串以 isIpv4=false 静默落库）
+      dns = await Promise.all(dnsParts.map(async (it) => {
+        const isIpv4 = await WireGuard.Tools.isIpv4(it);
+        if (!isIpv4 && !(await WireGuard.Tools.isIpv6(it))) {
+          throw new WGAppException(`DNS 地址 (${it}) 不合法，必须是合法的IPv4或IPv6地址`);
+        }
+        return { ip: it, isIpv4: isIpv4 } as IPAddress
+      }))
     }
 
     if (this.peers.length == 0) {
@@ -476,7 +481,8 @@ export default class WGNewConfigViewModel {
       conf: {
         inter: {
           privateKey: this.client.privateKey,
-          ipArea: ipAddress,
+          ipAreas: ipAreas,
+          ipArea: primaryIpArea,
           listenerPort: this.client.listenerPort,
           mtu: this.client.mtu,
           dns: dns,
@@ -560,11 +566,8 @@ class InputRegex {
   num = `^\\d*$` // 纯数字
   port = `^\\d{0,5}$` // 端口，最多5位数
   mtu = `^\\d{0,6}$`; // mtu 最多六位数
-  ip = `^\\d{0,3}([.]\\d{0,3}){0,3}$` // 纯IP
-  ipMark = `^\\d{0,3}([.]\\d{0,3}){0,3}(/\\d{0,3})?$` // 包含掩码的Ip
-  ipPort = `^\\d{0,3}([.]\\d{0,3}){0,3}(:\\d{0,5})?$` // 报端端口的Ip
-  ipArea = `^\\d{0,3}([.]\\d{0,3}){0,3}(/\\d{0,3})?(,\\d{0,3}([.]\\d{0,3}){0,3}(/\\d{0,3})?)?$` // 包含掩码的Ip使用，分割
   dns = `^[\\w.:/,\\-\\[\\]]*$`
-  noSpace = `^[\w.:/,\\-\[\]]*$` // 仅允许英文字符、域名、IP、IPv6、端口允许的字符（字母数字、.、:、/、,、-）
-  domainArea = `^[0-9.:/,\\-]*$` // 域名段（包含掩码），使用英文逗号进行多条输入，仅检测输入字符是否合法
+  // 仅允许英文字符、域名、IP、IPv6、端口允许的字符（字母数字、.、:、/、,、-、[]）
+  // 用于局域网IP（v4/v6 双栈逗号分隔）与 Peer 地址/路由段，合法性由保存期强校验兜底
+  noSpace = `^[\w.:/,\\-\[\]]*$`
 }

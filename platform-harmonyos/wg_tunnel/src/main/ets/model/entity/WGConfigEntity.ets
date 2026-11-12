@@ -24,11 +24,11 @@ import { SiteUrlType } from '../../../../../Index';
  */
 export interface VPNConfig {
   /**
-   * vpn 局域网环境下，需要匹配的ip 需要掩码。
-   * 如果要访问vpn局域网中其他设备，跟服务端的掩码配置一样，
-   * 如果是单点访问，直接32。不写默认32
+   * vpn 局域网地址列表（支持 v4/v6 多地址双栈）。
+   * 每项需要掩码：如果要访问vpn局域网中其他设备，跟服务端的掩码配置一样，
+   * 如果是单点访问，直接32/128。
    */
-  vpnIp?: IPAddressArea,
+  vpnIps: IPAddressArea[],
   dns?: IPAddress[], //
   mtu?: number, // mtu 空则为自动
   excludedApplications?: string[], // 排除的应用包名列表

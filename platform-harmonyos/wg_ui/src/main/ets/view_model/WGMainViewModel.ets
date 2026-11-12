@@ -312,7 +312,7 @@ export class MainItemData {
 
 
 @ObservedV2
-class MainUiConfig {
+export class MainUiConfig {
   @Trace listSortAsc: boolean = false;
   @Trace listShowSimple: boolean = true;
   @Trace sortColumn: SortColumnName = SortColumnName.create_time

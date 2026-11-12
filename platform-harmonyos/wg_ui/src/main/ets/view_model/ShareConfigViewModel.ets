@@ -19,10 +19,12 @@ import { systemShare } from '@kit.ShareKit';
 import { WireGuard } from 'wg_tunnel/src/main/ets/model/WGHelper';
 import { LLog } from 'wg_tunnel/src/main/ets/tools/LLog';
 import { WGSettingsPrefs } from 'wg_tunnel/src/main/ets/model/WGSettingsPrefs';
-import { AppFilterMode, WGDBConf, AppFilterMeta, resolveAppFilterMode } from 'wg_tunnel';
+import { AppFilterMode, WGDBConf, AppFilterMeta, resolveAppFilterMode, QueryWhere } from 'wg_tunnel';
+import { PersistenceV2, UIUtils } from '@kit.ArkUI';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { http } from '@kit.NetworkKit';
 import { ShareDebugRecordInfo } from '../ability/WGShareExtAbility';
+import { MainUiConfig } from './WGMainViewModel';
 
 const TAG = 'ShareConfigViewModel';
 
@@ -52,6 +54,24 @@ export default class ShareConfigViewModel {
   @Trace debugShareInfos: ShareDebugRecordInfo[] = [];
   /** 添加目标列表（黑/白名单）：与配置启用状态解耦，是否启用在配置编辑页修改 */
   @Trace targetFilterMode: number = WGSettingsPrefs.getDefaultFilterMode();
+
+  /**
+   * 主页列表排序偏好（PersistenceV2 同 type 同实例）：
+   * 分享列表与主页列表同序，用户在主页切换排序后分享页跟随
+   */
+  private uiConfig: MainUiConfig = PersistenceV2.globalConnect({
+    type: MainUiConfig,
+    defaultCreator: (): MainUiConfig => UIUtils.makeObserved(new MainUiConfig())
+  })!;
+
+  /** 与主页一致的排序参数 */
+  private sortWhere(): QueryWhere {
+    const where: QueryWhere = {
+      sortAsc: this.uiConfig.listSortAsc,
+      sortColumn: this.uiConfig.sortColumn,
+    };
+    return where;
+  }
 
   private storage: LocalStorage | undefined = undefined;
   private session: UIExtensionContentSession | undefined = undefined;
@@ -116,11 +136,11 @@ export default class ShareConfigViewModel {
   }
 
   /**
-   * 加载本地 VPN 配置列表
+   * 加载本地 VPN 配置列表（与主页列表同序：复用主页排序偏好）
    */
   loadConfigs(): void {
     try {
-      this.configs = WireGuard.helper.config.allDBConfig();
+      this.configs = WireGuard.helper.config.allDBConfig(this.sortWhere());
       LLog.info(TAG, `Loaded ${this.configs.length} configs`);
       if (this.configs.length === 1) {
         this.onConfigSelected(0);
@@ -382,9 +402,11 @@ export default class ShareConfigViewModel {
       };
       inter.appFilterMeta = existingMeta;
 
-      const allConfigs = WireGuard.helper.config.allConfig();
-      if (allConfigs.length > this.selectedIndex) {
-        const tableId = allConfigs[this.selectedIndex].id;
+      // 反查 table id：与展示列表同查询同序（同排序参数 + 同样过滤空行），修按 index 反查的错位隐患
+      const rows = WireGuard.helper.config.allConfig(this.sortWhere())
+        .filter((it) => it.config && it.config.length > 0);
+      if (rows.length > this.selectedIndex) {
+        const tableId = rows[this.selectedIndex].id;
         if (tableId !== undefined) {
           WireGuard.helper.config.updateConfig(tableId, config);
           LLog.info(TAG, `Config "${config.name}" updated in database (target=${targetText})`);

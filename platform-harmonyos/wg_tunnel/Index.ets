@@ -28,7 +28,7 @@ export * from './src/main/ets/model/WGEvent';
 
 export * from './src/main/ets/model/WGTools';
 
-export { SortColumnName } from './src/main/ets/model/db/WGDao';
+export { SortColumnName, QueryWhere } from './src/main/ets/model/db/WGDao';
 
 export { LLog } from './src/main/ets/tools/LLog';
 

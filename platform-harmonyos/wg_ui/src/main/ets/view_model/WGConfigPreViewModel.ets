@@ -23,6 +23,7 @@ import {
   WGConfPeer,
   WGDBConf,
   WireGuard,
+  IPAddressArea,
   getDnsMode,
   getDnsScope,
   dnsResolveByMode,
@@ -98,12 +99,19 @@ export default class WGConfigPreViewModel {
 
   @Computed
   get getWlanIp(): string {
-    return `${this.data?.conf.inter?.ipArea.address.ip}/${this.data?.conf.inter.ipArea?.cidr ??
-      (this.data?.conf.inter.ipArea?.address.isIpv4 ? 32 : 128)}`
+    // ipAreas 数组优先（v4/v6 双栈），旧配置回退单 ipArea；剥方括号兼容历史导入数据
+    const areas = Tools.getIpAreas(this.data?.conf.inter);
+    if (areas.length === 0) {
+      return "(未定义)";
+    }
+    return areas.map((it: IPAddressArea) => {
+      const ip = Tools.stripBrackets(it.address.ip);
+      return (it.cidr != undefined && it.cidr >= 0) ? `${ip}/${it.cidr}` : ip;
+    }).join(", ");
   }
 
   get dns(): string {
-    return this.data?.conf.inter.dns?.map((it) => it.ip).join(", ") ?? "(未定义)"
+    return this.data?.conf.inter.dns?.map((it) => Tools.stripBrackets(it.ip)).join(", ") ?? "(未定义)"
   }
 
   async loadData(params: WGConfigPreViewParams) {

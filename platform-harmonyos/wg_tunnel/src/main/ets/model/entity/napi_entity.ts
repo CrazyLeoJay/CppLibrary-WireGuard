@@ -80,7 +80,13 @@ export interface AppFilterMeta {
 export interface WGConfInterface {
   deviceName: string;
   privateKey: string;
-  ipArea: IPAddressArea;
+  /**
+   * 接口地址（旧单地址字段，兼容保留：读取走 getIpAreas()，保存时与 ipAreas 双写、
+   * 取首个 IPv4 优先，旧版 App 读新配置仍可用主地址）
+   */
+  ipArea?: IPAddressArea;
+  /** 接口地址列表（v4/v6 多地址双栈，官方 conf 的 Address 逗号分隔） */
+  ipAreas?: IPAddressArea[];
   listenerPort?: number,
   dns: IPAddress[];
   mtu?: number;

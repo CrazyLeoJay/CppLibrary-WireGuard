@@ -169,8 +169,10 @@ struct InterfaceEditCardView {
         WgCardTextInput({
           inputId: "input4",
           tag: "局域网 IP 地址",
+          placeholder: "IP/掩码，v4与v6逗号分隔",
           inputValue: this.vm.client.vpnAddress!!,
-          inputFilter: this.vm.inputRegex.ipMark,
+          // 宽松字符集（与 Peer 侧一致）：IPv6 冒号/hex 可输入，保存时 readIpAreaList 强校验
+          inputFilter: this.vm.inputRegex.noSpace,
         }).layoutWeight(2)
         WgCardTextInput({
           inputId: "input5",

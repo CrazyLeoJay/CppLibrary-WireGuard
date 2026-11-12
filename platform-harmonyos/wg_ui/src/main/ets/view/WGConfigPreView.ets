@@ -20,6 +20,7 @@ import {
   StreamDirection,
   StreamLogMessage,
   Timestamp,
+  Tools,
   WGConfPeer,
   WGDBConf,
   WGEventThrow,
@@ -452,7 +453,7 @@ struct PeerCardView {
 
       Column({ space: ConfigColumnSpace }) {
         Text('路由的IP地址（段）').width('100%').TagStyle()
-        Text(`${this.data.allowedIPs.map((it) => `${it.address.ip}/${it.cidr ?? (it.address.isIpv4 ? 32 : 128)}`)
+        Text(`${this.data.allowedIPs.map((it) => `${Tools.stripBrackets(it.address.ip)}/${it.cidr ?? (it.address.isIpv4 ? 32 : 128)}`)
           .join(", ")}`)
           .width('100%')
           .TagContentStyle()

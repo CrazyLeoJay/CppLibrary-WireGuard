@@ -22,9 +22,21 @@ import WGAppException from '../error/WGAppException';
 import { IPAddressArea, PeerConfig, StreamLogMessage } from './entity/napi_entity';
 import { AppFilterMode, resolveAppFilterMode } from './entity/AppFilterMode';
 import { WireGuard } from './WGHelper';
+import Tools from '../tools/tools';
 import { dnsResolveByMode, getDnsMode, getDnsScope } from '../tools/DnsResolve';
 
 const TAG = "WG连接"
+
+/**
+ * 剥除 IPv6 地址两端方括号（历史导入数据可能存有 [fd00::2] 格式，
+ * 直接传给 vpnExtension.create 会失败）
+ */
+function stripIpv6Brackets(ip: string): string {
+  if (ip.startsWith('[') && ip.endsWith(']')) {
+    return ip.substring(1, ip.length - 1);
+  }
+  return ip;
+}
 
 /**
  * 处理VPN连接
@@ -144,31 +156,46 @@ export class VpnConnHelper {
  * @returns
  */
 export function makeVpnConfig(config: WGDeviceConfig): vpnExtension.VpnConfig {
-  const vpnIp = config.vpn.vpnIp!;
-  const vpnAddress = vpnIp.address.ip!;
-  const vpnAddressFamily = vpnIp.address.isIpv4 ? 1 : 2;
+  // 接口地址列表（v4/v6 多地址双栈），剥方括号兜底历史导入数据
+  const vpnIps = config.vpn.vpnIps;
+  if (vpnIps.length === 0) {
+    throw new WGAppException("局域网IP地址不能为空");
+  }
   // Interface Address 支持无掩码配置（cidr=-1 表示未指定），
   // 创建VPN时归一化为默认掩码（IPv4 /32、IPv6 /128），否则 prefixLength=-1 导致create失败
-  const vpnAddressPrefixLen = (vpnIp.cidr != undefined && vpnIp.cidr >= 0)
-    ? vpnIp.cidr : (vpnIp.address.isIpv4 ? 32 : 128);
+  const addresses: vpnExtension.LinkAddress[] = vpnIps.map((ipArea: IPAddressArea) => {
+    return {
+      address: { address: stripIpv6Brackets(ipArea.address.ip), family: ipArea.address.isIpv4 ? 1 : 2 },
+      prefixLength: (ipArea.cidr != undefined && ipArea.cidr >= 0)
+        ? ipArea.cidr : (ipArea.address.isIpv4 ? 32 : 128),
+    } as vpnExtension.LinkAddress
+  })
   const dns = config.vpn.dns ?? []
   const mtu = config.vpn.mtu ?? 1400
   if (config.peers.length == 0) {
     throw new WGAppException("未配置Peer");
   }
+  // 路由网关按地址族匹配本端同族接口地址：v4 路由用 v4 地址网关、v6 路由用 v6 地址网关
+  const ipv4Gateway = vpnIps.find((it: IPAddressArea) => it.address.isIpv4);
+  const ipv6Gateway = vpnIps.find((it: IPAddressArea) => !it.address.isIpv4);
   const routes: vpnExtension.RouteInfo[] = config.peers.map((peer) => {
     const remoteIp = peer.endpoint;
     return peer.allowedIps.map((allowed: IPAddressArea) => {
+      const gateway = allowed.address.isIpv4 ? ipv4Gateway : ipv6Gateway;
+      if (!gateway) {
+        throw new WGAppException(
+          `Peer 路由包含 IPv${allowed.address.isIpv4 ? 4 : 6} 段，需要配置同族（IPv${allowed.address.isIpv4 ? 4 : 6}）局域网地址`);
+      }
       return {
         interface: "vpn-tun",
         destination: {
-          address: { address: allowed.address.ip, family: allowed.address.isIpv4 ? 1 : 2 },
+          address: { address: stripIpv6Brackets(allowed.address.ip), family: allowed.address.isIpv4 ? 1 : 2 },
           prefixLength: (allowed.cidr != undefined && allowed.cidr >= 0)
             ? allowed.cidr : (allowed.address.isIpv4 ? 32 : 128),
         },
         gateway: {
-          address: vpnAddress,
-          family: vpnAddressFamily,
+          address: stripIpv6Brackets(gateway.address.ip),
+          family: gateway.address.isIpv4 ? 1 : 2,
         },
         hasGateway: true,
         isDefaultRoute: true,
@@ -177,11 +204,9 @@ export function makeVpnConfig(config: WGDeviceConfig): vpnExtension.VpnConfig {
   }).flat()
 
   const vpnConfig: vpnExtension.VpnConfig = {
-    addresses: [{
-      address: { address: vpnAddress, family: vpnAddressFamily }, prefixLength: vpnAddressPrefixLen
-    }],
+    addresses: addresses,
     mtu: mtu,
-    dnsAddresses: dns.map((it) => it.ip),
+    dnsAddresses: dns.map((it) => stripIpv6Brackets(it.ip)),
     routes: routes,
   }
 
@@ -234,9 +259,7 @@ export async function makeWGConf2VpnStartConfig(conf: WGDBConf): Promise<WGDevic
       }
       // C++ toIpStr() 对 IPv6 返回带方括号的格式如 [2001:db8::1]，需去除方括号
       // 否则传回 inet_pton(AF_INET6, ...) 时会解析失败
-      if (ip.startsWith('[') && ip.endsWith(']')) {
-        ip = ip.substring(1, ip.length - 1);
-      }
+      ip = stripIpv6Brackets(ip);
       isIpv4 = await WireGuard.Tools.isIpv4(ip);
     }
 
@@ -271,7 +294,8 @@ export async function makeWGConf2VpnStartConfig(conf: WGDBConf): Promise<WGDevic
   return {
     name: conf.name,
     vpn: {
-      vpnIp: conf.conf.inter.ipArea,
+      // 接口地址列表（ipAreas 数组优先，旧配置回退单 ipArea）
+      vpnIps: Tools.getIpAreas(conf.conf.inter),
       dns: conf.conf.inter.dns,
       excludedApplications: activeExcluded,
       includedApplications: activeIncluded,
