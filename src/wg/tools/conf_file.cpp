@@ -17,6 +17,8 @@
 #include "WGException.h"
 #include "wg_dns.h"
 
+#include <algorithm>
+
 #ifdef _WIN32
 #include <ws2tcpip.h>
 #else
@@ -32,6 +34,24 @@ namespace WireGuard {
                 return "";
             }
             return str.substr(start, end - start + 1);
+        }
+
+        /** 转小写（官方 wg 解析器对键名/节名大小写不敏感，strcasecmp 语义） */
+        std::string toLower(const std::string &str) {
+            std::string result = str;
+            std::transform(result.begin(), result.end(), result.begin(), ::tolower);
+            return result;
+        }
+
+        /**
+         * 安全解析整数：非法字符串（如 "off"、空串）抛 WGException，防止 std 异常经 NAPI 逃逸
+         */
+        int parseIntOrThrow(const std::string &value, const std::string &field) {
+            try {
+                return std::stoi(value);
+            } catch (const std::exception &) {
+                throw WGException("%s 的值 (%s) 不是合法数字", field.c_str(), value.c_str());
+            }
         }
 
         std::vector<std::string> split(const std::string &str, char delimiter) {
@@ -454,14 +474,14 @@ namespace WireGuard {
                     continue;
                 }
 
-                if (line == "[Interface]") {
+                if (toLower(line) == "[interface]") {
                     addCurrentPeer();
                     inInterface = true;
                     inPeer = false;
                     continue;
                 }
 
-                if (line == "[Peer]") {
+                if (toLower(line) == "[peer]") {
                     addCurrentPeer();
                     inInterface = false;
                     inPeer = true;
@@ -474,13 +494,13 @@ namespace WireGuard {
                     continue;
                 }
 
-                std::string key = trim(line.substr(0, eqPos));
+                std::string key = toLower(trim(line.substr(0, eqPos)));
                 std::string value = trim(line.substr(eqPos + 1));
 
                 if (inInterface) {
-                    if (key == "PrivateKey") {
+                    if (key == "privatekey") {
                         conf.inter.privateKey = crypto::base642Bin32Array(value);
-                    } else if (key == "Address") {
+                    } else if (key == "address") {
                         // 官方 conf 的 Address 支持逗号分隔多地址（v4/v6 双栈），split 已对每段 trim
                         std::vector<std::string> addrList = split(value, ',');
                         for (const auto &addrStr: addrList) {
@@ -488,49 +508,81 @@ namespace WireGuard {
                             size_t slashPos = addrStr.find('/');
                             if (slashPos != std::string::npos) {
                                 area.address = parseIPAddress(addrStr.substr(0, slashPos));
-                                area.cidr = std::stoi(addrStr.substr(slashPos + 1));
+                                area.cidr = parseIntOrThrow(addrStr.substr(slashPos + 1), "Interface Address CIDR");
                             } else {
                                 // 没有掩码属于正常情况，只解析IP，cidr保持-1表示没有掩码
                                 area.address = parseIPAddress(addrStr);
                             }
                             conf.inter.ipAreas.push_back(area);
                         }
-                    } else if (key == "DNS") {
+                    } else if (key == "dns") {
                         std::vector<std::string> dnsList = split(value, ',');
                         for (const auto &dns: dnsList) {
+                            // 对齐官方 wg-quick：DNS 行可含搜索域（非IP条目），本应用不支持——跳过而非整包失败
+                            // （判定前先剥历史带方括号格式，与 AllowedIPs 预校验一致）
+                            std::string dnsEntry = dns;
+                            if (dnsEntry.size() >= 2 && dnsEntry.front() == '[' && dnsEntry.back() == ']') {
+                                dnsEntry = dnsEntry.substr(1, dnsEntry.size() - 2);
+                            }
+                            if (!isValidIPAddress(dnsEntry)) {
+                                continue;
+                            }
                             conf.inter.dns.push_back(parseIPAddress(dns));
                         }
-                    } else if (key == "ListenPort") {
-                        conf.inter.ListenPort = std::make_shared<uint32_t>(std::stoi(value));
-                    } else if (key == "ConfigName") {
+                    } else if (key == "listenport") {
+                        conf.inter.ListenPort =
+                            std::make_shared<uint32_t>(parseIntOrThrow(value, "Interface ListenPort"));
+                    } else if (key == "configname") {
                         conf.inter.configName = value;
-                    } else if (key == "MTU") {
-                        conf.inter.mtu = std::make_shared<uint32_t>(std::stoi(value));
-                    } else if (key == "ExcludedApplications") {
+                    } else if (key == "mtu") {
+                        conf.inter.mtu = std::make_shared<uint32_t>(parseIntOrThrow(value, "Interface MTU"));
+                    } else if (key == "excludedapplications") {
                         conf.inter.excludedApplications = split(value, ',');
-                    } else if (key == "IncludedApplications") {
+                    } else if (key == "includedapplications") {
                         conf.inter.includedApplications = split(value, ',');
                     }
                 } else if (inPeer && currentPeer) {
-                    if (key == "PublicKey") {
+                    if (key == "publickey") {
                         currentPeer->publicKey = crypto::base642Bin32Array(value);
-                    } else if (key == "Endpoint") {
+                    } else if (key == "endpoint") {
                         const WebSitePoint sitePoint = endpointForDomainOrIpStr(value);
                         currentPeer->endpoint = sitePoint;
-                    } else if (key == "AllowedIPs") {
+                    } else if (key == "allowedips") {
                         std::vector<std::string> ipList = split(value, ',');
                         for (const auto &ipStr: ipList) {
+                            // 先预校验地址合法性：parseIPAddress 对非法串返回全零 IPv4，
+                            // 与合法的 0.0.0.0 不可区分，必须解析前拦截（兼容历史带方括号格式）
+                            std::string ipPart = ipStr;
+                            const size_t slashPos = ipStr.find('/');
+                            if (slashPos != std::string::npos) {
+                                ipPart = ipStr.substr(0, slashPos);
+                            }
+                            if (ipPart.size() >= 2 && ipPart.front() == '[' && ipPart.back() == ']') {
+                                ipPart = ipPart.substr(1, ipPart.size() - 2);
+                            }
+                            if (!isIPv4(ipPart) && !isIPv6(ipPart)) {
+                                throw WGException("Peer AllowedIPs 地址无效: %s", ipStr.c_str());
+                            }
                             IpAddressArea area{};
-                            size_t slashPos = ipStr.find('/');
                             if (slashPos != std::string::npos) {
                                 area.address = parseIPAddress(ipStr.substr(0, slashPos));
-                                area.cidr = std::stoi(ipStr.substr(slashPos + 1));
+                                area.cidr = parseIntOrThrow(ipStr.substr(slashPos + 1), "Peer AllowedIPs CIDR");
+                            } else {
+                                // 官方语义：AllowedIPs 无掩码时隐含主机路由（v4=/32、v6=/128）
+                                area.address = parseIPAddress(ipStr);
+                                area.cidr = (area.address.family == IPAddress::IPv6) ? 128 : 32;
                             }
                             currentPeer->allowedIPs.push_back(area);
                         }
-                    } else if (key == "PersistentKeepalive") {
-                        currentPeer->persistentKeepalive = static_cast<uint32_t>(std::stoi(value));
-                    } else if (key == "PreSharedKey" || key == "PresharedKey") {
+                    } else if (key == "persistentkeepalive") {
+                        // 官方接受 PersistentKeepalive = off（等同 0，不发心跳）
+                        if (toLower(value) == "off") {
+                            currentPeer->persistentKeepalive = 0;
+                        } else {
+                            currentPeer->persistentKeepalive =
+                                static_cast<uint32_t>(parseIntOrThrow(value, "Peer PersistentKeepalive"));
+                        }
+                    } else if (key == "presharedkey") {
                         currentPeer->preSharedKey = std::make_shared<WGKey>(crypto::base642Bin32Array(value));
                     }
                 }
