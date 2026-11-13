@@ -20,6 +20,9 @@ SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 PROJECT_ROOT=$(cd "$SCRIPT_DIR/.." && pwd)   # platform-harmonyos 工程根
 cd "$PROJECT_ROOT"
 
+# 先再生 conf 语料数据（源：仓库根 tests/resources/configs，与 C 侧 conf_corpus 共用）
+sh tests/gen-conf-corpus.sh
+
 DEVECO_SDK_HOME="C:\Program Files\Huawei\DevEco Studio\sdk"
 export DEVECO_SDK_HOME
 "/c/Program Files/Huawei/DevEco Studio/tools/hvigor/bin/hvigorw.bat" test -p module=wg_tunnel -p coverage=false
