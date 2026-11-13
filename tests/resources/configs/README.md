@@ -113,9 +113,22 @@ docker run --rm -v /mnt/c/Users/Leojay/workspace-wireguard/wireguard-CLJF:/work 
 
 注意：增量场景 /mntC 挂载较慢，改 .cpp 后全链（编译+测试）可能超过 10 分钟，耐心等待或分步执行。
 
+## 三层测试体系（本语料为单一事实源）
+
+| 层 | 位置与跑法 | 验证内容 |
+|---|---|---|
+| L1 C 纯逻辑 | Docker `ctest -R conf_corpus`（64 例） | conf 解析/导出/round-trip 幂等的 C 层规则 |
+| L2 ArkTS 参数级规则 | `sh platform-harmonyos/tests/run-local-unit-test.sh`（106 例，pre-commit 强制） | 读写校验（readIpArea/readIpAreaList）、回退/迁移/文本化、跨层参数规则一致 |
+| L3 ArkTS 整链能力 | ohosTest 设备测试（entry/src/ohosTest，需真机/模拟器在线） | 用户 conf → `WireGuard.readWgConf`（真 .so + 真 napi 胶水）读取断言 + appFilterMode 导入物化 → `dbConfig2ConfFileContent` 导出 → 再导回逐字段一致 → fail 全拒绝 |
+
+- L3 运行（设备在线后）：
+  `python <hmos-instrument-test skill>/scripts/run_instrument_test.py --project-path <platform-harmonyos 绝对路径> --module entry --no-coverage --scope ConfRoundTrip`
+- 语料经 `platform-harmonyos/tests/gen-conf-corpus.sh` 生成内嵌数据，**双写** wg_tunnel/src/test（L2）与 entry/src/ohosTest（L3），每次 LocalUnit 前自动再生成。
+
 ## 新增用例流程
 
 1. 在本目录加 `ok_xxx.conf` 或 `fail_xxx.conf`；
-2. `tests/test_conf_corpus.cpp` 对应清单数组加一行；
-3. 本 README 覆盖矩阵加一行（如有新差异类别，同步更新差异总表）；
-4. Docker 完整测试全绿后提交。
+2. `tests/test_conf_corpus.cpp` 对应清单数组加一行（L1）；
+3. L2/L3 语料自动驱动（重跑 LocalUnit 即再生成），无需改清单；
+4. 本 README 覆盖矩阵加一行（如有新差异类别，同步更新差异总表）；
+5. Docker 完整测试 + LocalUnit 全绿后提交；设备在线时补跑 L3。

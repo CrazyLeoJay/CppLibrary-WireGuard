@@ -15,7 +15,7 @@
  *
  */
 
-import { AppFilterMode } from './AppFilterMode';
+import { AppFilterMode } from './napi_entity';
 import { AppFilterItem } from './AppFilterMeta';
 
 /**

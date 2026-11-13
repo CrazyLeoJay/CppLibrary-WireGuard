@@ -24,6 +24,7 @@ import { UIContext } from '@kit.ArkUI';
 import { LLog } from '../tools/LLog';
 import { bundleManager, common } from '@kit.AbilityKit';
 import { KeyPair, WGConf } from './entity/napi_entity';
+import { resolveAppFilterMode } from './entity/AppFilterMode';
 import ParamsRegex from './ParamsRegex';
 import WGConfig, { computeConfMd5 } from './WGConfig';
 import WGEvent from './WGEvent';
@@ -304,10 +305,14 @@ export namespace WireGuard {
 
   /**
    * 讲配置文件转为实际可以读取的配置
+   * 导入即物化 appFilterMode（官方 conf 无此键，按数组推断写入显式字段）——
+   * 文件/zip/二维码全部导入路径都经此处，落库即带生效模式，不依赖 DAO 懒迁移
    * @param content
    */
   export async function readWgConf(content: string): Promise<WGConf> {
     let result = await native.readWGConf(content);
+    result.inter.appFilterMode = resolveAppFilterMode(
+      undefined, result.inter.excludedApplications, result.inter.includedApplications);
     // LLog.info(TAG, `扫描：${JSON.stringify(result)}`)
     return result;
   }

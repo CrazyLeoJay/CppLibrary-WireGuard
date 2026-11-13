@@ -14,7 +14,8 @@
  * limitations under the License.
  */
 import { describe, it, expect } from '@ohos/hypium';
-import { AppFilterMode, resolveAppFilterMode } from '../main/ets/model/entity/AppFilterMode';
+import { AppFilterMode } from '../main/ets/model/entity/napi_entity';
+import { resolveAppFilterMode } from '../main/ets/model/entity/AppFilterMode';
 
 /**
  * 应用过滤生效模式解析单元测试

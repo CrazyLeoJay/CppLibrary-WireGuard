@@ -16,30 +16,24 @@
  */
 
 /**
- * 应用过滤模式枚举
- * - NONE: 无过滤（默认）
- * - EXCLUDED: 黑名单，对应 VpnConfig.blockedApplications
- * - INCLUDED: 白名单，对应 VpnConfig.trustedApplications
+ * 应用过滤生效模式解析
+ * 枚举本体（AppFilterMode）定义在 napi_entity.ts，与本文件的使用方说明见各注释
  */
-export enum AppFilterMode {
-  NONE = 0,
-  EXCLUDED = 1,
-  INCLUDED = 2,
-}
+import { AppFilterMode } from './napi_entity';
 
 /**
  * 解析配置的生效过滤模式
- * - 优先取显式 appFilterMode 字段（黑/白名单两份列表独立保留后，数组非空不再等价于"已启用"；
- *   WGConfInterface 为 .ts 文件不能 import 枚举，字段以 number 承载，故入参收 number）
+ * - 优先取显式 appFilterMode 字段（黑/白名单两份列表独立保留后，数组非空不再等价于"已启用"）
  * - 旧配置缺省该字段时，按数组推断（与历史行为一致，included 优先）
+ * 枚举本体定义在 napi_entity.ts（.ts 不能 import .ets，反向可以；经 wg_tunnel Index 导出）
  */
 export function resolveAppFilterMode(
-  mode?: number,
+  mode?: AppFilterMode,
   excludedApplications?: string[],
   includedApplications?: string[],
 ): AppFilterMode {
   if (mode !== undefined) {
-    return mode as AppFilterMode;
+    return mode;
   }
   if (includedApplications && includedApplications.length > 0) {
     return AppFilterMode.INCLUDED;

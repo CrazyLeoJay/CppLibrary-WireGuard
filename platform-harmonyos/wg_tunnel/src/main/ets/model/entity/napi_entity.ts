@@ -77,6 +77,20 @@ export interface AppFilterMeta {
   isShared?: boolean;
 }
 
+/**
+ * 应用过滤生效模式枚举
+ * 定义在 .ts 中（.ts 不能 import .ets，枚举须与 WGConfInterface 同文件；.ets 侧从本文件 import）；
+ * 运行时即 number，napi 胶水零适配
+ * - NONE: 无过滤（默认）
+ * - EXCLUDED: 黑名单，对应 VpnConfig.blockedApplications
+ * - INCLUDED: 白名单，对应 VpnConfig.trustedApplications
+ */
+export enum AppFilterMode {
+  NONE = 0,
+  EXCLUDED = 1,
+  INCLUDED = 2,
+}
+
 export interface WGConfInterface {
   deviceName: string;
   privateKey: string;
@@ -93,11 +107,11 @@ export interface WGConfInterface {
   excludedApplications?: string[];
   includedApplications?: string[];
   /**
-   * 应用过滤生效模式（AppFilterMode 枚举值；本文件为 .ts 不能 import .ets，故用 number 承载）
+   * 应用过滤生效模式
    * 黑/白名单两份列表独立保留，数组非空不代表启用，以该字段为准；
    * 旧配置缺省时按数组推断（见 AppFilterMode.ets 的 resolveAppFilterMode）
    */
-  appFilterMode?: number;
+  appFilterMode?: AppFilterMode;
   /** 应用过滤元数据，key 为 bundleName，记录应用名和来源 */
   appFilterMeta?: Record<string, AppFilterMeta>;
 }
