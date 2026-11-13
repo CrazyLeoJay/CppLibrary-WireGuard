@@ -38,12 +38,6 @@ function nextFilterUid(): number {
   return appFilterUid;
 }
 
-/** IPAddressArea 转输入框文本（无掩码省略斜杠，避免输出 ip/-1） */
-function ipAreaToText(area: IPAddressArea): string {
-  return (area.cidr != undefined && area.cidr >= 0)
-    ? `${area.address.ip}/${area.cidr}` : area.address.ip;
-}
-
 /**
  * 剪贴板状态枚举
  */
@@ -108,7 +102,7 @@ export default class WGNewConfigViewModel {
     this.client.listenerPort = config.conf.inter.listenerPort
     // 接口地址回填：ipAreas 数组优先（v4/v6 双栈），逗号分隔；旧配置回退单 ipArea
     this.client.vpnAddress = Tools.getIpAreas(config.conf.inter)
-      .map((it) => ipAreaToText(it)).join(",")
+      .map((it) => Tools.ipAreaToText(it)).join(",")
     this.client.dnsIps = config.conf.inter.dns?.map((it) => it.ip)
       .join(",")
     this.client.mtu = config.conf.inter.mtu
@@ -442,7 +436,7 @@ export default class WGNewConfigViewModel {
 
     // 接口地址：逗号分隔多地址（v4/v6 双栈，最多各一）；旧单地址字段双写首个 IPv4 兼容旧版 App
     const ipAreas = await Tools.readIpAreaList(this.client.vpnAddress!);
-    const primaryIpArea = ipAreas.find((it: IPAddressArea) => it.address.isIpv4) ?? ipAreas[0];
+    const primaryIpArea = Tools.pickPrimaryIpArea(ipAreas);
 
     let dns: IPAddress[] = []
     const dnsInput = this.client.dnsIps?.trim() ?? '';

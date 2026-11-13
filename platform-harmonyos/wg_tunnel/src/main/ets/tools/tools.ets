@@ -19,6 +19,40 @@ import { LLog } from './LLog';
 import { WebSitePoint, SiteUrlType, IPAddressArea, WGConfInterface } from '../model/entity/napi_entity';
 import { WireGuard } from '../model/WGHelper';
 
+/**
+ * IP 地址族判定器
+ * 默认实现走 native（inet_pton）；测试与无 native 环境注入纯正则实现
+ */
+export interface IpFamilyChecker {
+  isIpv4(ip: string): Promise<boolean>;
+  isIpv6(ip: string): Promise<boolean>;
+}
+
+/** native 判定（生产默认） */
+class NativeIpChecker implements IpFamilyChecker {
+  isIpv4(ip: string): Promise<boolean> {
+    return WireGuard.Tools.isIpv4(ip);
+  }
+
+  isIpv6(ip: string): Promise<boolean> {
+    return WireGuard.Tools.isIpv6(ip);
+  }
+}
+
+/** 纯正则判定（与 native inet_pton 语义对齐；LocalUnit 单测注入用） */
+export class RegexIpChecker implements IpFamilyChecker {
+  isIpv4(ip: string): Promise<boolean> {
+    return Promise.resolve(Regex.ipv4.test(ip));
+  }
+
+  isIpv6(ip: string): Promise<boolean> {
+    return Promise.resolve(Regex.ipv6.test(ip));
+  }
+}
+
+const nativeIpChecker: IpFamilyChecker = new NativeIpChecker();
+export const regexIpChecker: IpFamilyChecker = new RegexIpChecker();
+
 export default class Tools {
   static isBlank(content?: string): boolean {
     return !content || content.trim().length == 0
@@ -44,15 +78,16 @@ export default class Tools {
   /**
    * 解析逗号分隔的多地址输入（v4/v6 双栈，如 "10.0.0.2/24, fd00::2/64"）
    * 逐个校验合法性；限制最多 2 条且 IPv4/IPv6 各一条
+   * @param checker IP族判定器（缺省 native）
    */
-  static async readIpAreaList(content: string): Promise<IPAddressArea[]> {
+  static async readIpAreaList(content: string, checker?: IpFamilyChecker): Promise<IPAddressArea[]> {
     const parts = content.split(',').map((it) => it.trim()).filter((it) => it.length > 0);
     if (parts.length === 0) {
       throw new WGAppException('局域网IP地址不能为空');
     }
     const areas: IPAddressArea[] = [];
     for (const part of parts) {
-      areas.push(await Tools.readIpArea(part));
+      areas.push(await Tools.readIpArea(part, checker));
     }
     if (areas.length > 2) {
       throw new WGAppException('局域网IP地址最多配置 2 个（IPv4 与 IPv6 各一个）');
@@ -62,6 +97,25 @@ export default class Tools {
       throw new WGAppException('局域网IP地址最多配置 2 个（IPv4 与 IPv6 各一个）');
     }
     return areas;
+  }
+
+  /**
+   * IPAddressArea 转文本（编辑框/展示通用规则）：无掩码（cidr<0）省略斜杠，避免输出 ip/-1
+   */
+  static ipAreaToText(area: IPAddressArea): string {
+    return (area.cidr != undefined && area.cidr >= 0)
+      ? `${area.address.ip}/${area.cidr}` : area.address.ip;
+  }
+
+  /**
+   * 双写兼容规则：主地址取首个 IPv4（无 v4 则首个），供旧字段 ipArea / 旧版 App 读取
+   */
+  static pickPrimaryIpArea(areas: IPAddressArea[]): IPAddressArea | undefined {
+    const v4 = areas.find((it: IPAddressArea) => it.address.isIpv4);
+    if (v4 !== undefined) {
+      return v4;
+    }
+    return areas.length > 0 ? areas[0] : undefined;
   }
 
 
@@ -136,12 +190,14 @@ export default class Tools {
 
   /**
    * 读取IP地址段
-   * 解析IP和掩码，使用 native 库验证IP类型
+   * 解析IP和掩码，验证IP类型（默认 native 判定，可注入正则判定）
    * 未提供掩码时自动补全默认值（IPv4=32, IPv6=128）
    * @param content IP地址或地址段，如 192.168.1.0/24 或 ::1/128
+   * @param checker IP族判定器（缺省 native）
    * @returns IPAddressArea
    */
-  static async readIpArea(content: string): Promise<IPAddressArea> {
+  static async readIpArea(content: string, checker?: IpFamilyChecker): Promise<IPAddressArea> {
+    const c = checker ?? nativeIpChecker;
     const ipCidr = Tools.getIpCidr(content);
     const ip = ipCidr.ip;
     const cidr = ipCidr.cidr;
@@ -149,10 +205,10 @@ export default class Tools {
     let isIpv4: boolean;
     let maxCidr: number;
 
-    if (await WireGuard.Tools.isIpv4(ip)) {
+    if (await c.isIpv4(ip)) {
       isIpv4 = true;
       maxCidr = 32;
-    } else if (await WireGuard.Tools.isIpv6(ip)) {
+    } else if (await c.isIpv6(ip)) {
       isIpv4 = false;
       maxCidr = 128;
     } else {
