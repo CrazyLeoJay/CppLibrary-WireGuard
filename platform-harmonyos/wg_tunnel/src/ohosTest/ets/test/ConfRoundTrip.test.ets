@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 import { describe, it, expect } from '@ohos/hypium';
-import { hilog } from '@kit.PerformanceAnalysisKit';
 import { WireGuard } from '../../../main/ets/model/WGHelper';
 import { WGConf, AppFilterMode } from '../../../main/ets/model/entity/napi_entity';
 import { WGDBConf } from '../../../main/ets/model/entity/WGConfigEntity';
@@ -32,10 +31,8 @@ import { OK_CASES, FAIL_CASES } from './ConfCorpusData';
  *    同时验证 napi 双向转换无损；
  * 3. 拒绝能力：非法 conf（语料 16 fail）必须被拒绝。
  *
- * 失败定位：所有断言错误收集后统一断言，明细经 hilog 输出（tag=ConfRoundTrip）。
+ * 失败定位：所有断言错误收集后统一断言，明细经官方链式 .message() 直接落测试结果。
  */
-
-const TAG = 'ConfRoundTrip';
 
 /** 与 C 解析器语义对齐的键值提取（多行累加、键名小写、注释剥除） */
 function collectValues(content: string, key: string): string[] {
@@ -280,10 +277,8 @@ export default function confRoundTripTest() {
           errors.push(`${testCase.name}: 读取异常 ${JSON.stringify(e)}`);
         }
       }
-      if (errors.length > 0) {
-        hilog.error(0x0000, TAG, '导入能力失败明细: %{public}s', errors.join(' | '));
-      }
-      expect(errors.length).assertEqual(0);
+      // 官方推荐链式失败消息（hypium Assert.message），失败明细直接落测试结果
+      expect(errors.length).message(`导入能力失败明细: ${errors.join(' | ')}`).assertEqual(0);
     });
 
     // 2. 导出能力 + round-trip：导出官方格式 → 再导回 → 逐字段一致（验证 napi 双向转换）
@@ -303,10 +298,7 @@ export default function confRoundTripTest() {
           errors.push(`${testCase.name}: 导出/回读异常 ${JSON.stringify(e)}`);
         }
       }
-      if (errors.length > 0) {
-        hilog.error(0x0000, TAG, 'round-trip 失败明细: %{public}s', errors.join(' | '));
-      }
-      expect(errors.length).assertEqual(0);
+      expect(errors.length).message(`round-trip 失败明细: ${errors.join(' | ')}`).assertEqual(0);
     });
 
     // 3. 拒绝能力：16 fail 全量——非法 conf 必须被 readWgConf 拒绝
@@ -323,10 +315,7 @@ export default function confRoundTripTest() {
           errors.push(`${testCase.name}: 未被拒绝`);
         }
       }
-      if (errors.length > 0) {
-        hilog.error(0x0000, TAG, '拒绝能力失败明细: %{public}s', errors.join(' | '));
-      }
-      expect(errors.length).assertEqual(0);
+      expect(errors.length).message(`拒绝能力失败明细: ${errors.join(' | ')}`).assertEqual(0);
     });
   });
 }

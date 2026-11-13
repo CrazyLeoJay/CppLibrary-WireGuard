@@ -262,6 +262,41 @@ namespace NapiTools {
                 }
             }
 
+            // 读取 mtu（可选 uint32；曾整体漏读导致导出链路 MTU 丢失，ohosTest round-trip 抓出）
+            bool hasMtu;
+            ns = napi_has_named_property(env, obj, "mtu", &hasMtu);
+            if (ns != napi_ok) {
+                THROW_WG_EXCEPTION(
+                    "readWGConfInterface方法：检查属性mtu失败，napi_has_named_property返回错误码=%d", ns
+                );
+            }
+            if (hasMtu) {
+                napi_value nvMtu;
+                ns = napi_get_named_property(env, obj, "mtu", &nvMtu);
+                if (ns != napi_ok) {
+                    THROW_WG_EXCEPTION(
+                        "readWGConfInterface方法：获取属性mtu失败，napi_get_named_property返回错误码=%d", ns
+                    );
+                }
+                napi_valuetype mtuType;
+                ns = napi_typeof(env, nvMtu, &mtuType);
+                if (ns != napi_ok) {
+                    THROW_WG_EXCEPTION(
+                        "readWGConfInterface方法：获取mtu类型失败，napi_typeof返回错误码=%d", ns
+                    );
+                }
+                if (mtuType != napi_undefined && mtuType != napi_null) {
+                    uint32_t mtu;
+                    ns = napi_get_value_uint32(env, nvMtu, &mtu);
+                    if (ns != napi_ok) {
+                        THROW_WG_EXCEPTION(
+                            "readWGConfInterface方法：获取mtu整数值失败，napi_get_value_uint32返回错误码=%d", ns
+                        );
+                    }
+                    inter.mtu = std::make_shared<uint32_t>(mtu);
+                }
+            }
+
             // 读取 excludedApplications（可选 string 数组）
             bool hasExcludedApps;
             ns = napi_has_named_property(env, obj, "excludedApplications", &hasExcludedApps);
