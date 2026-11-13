@@ -15,7 +15,7 @@ if [ ! -d "$CORPUS_DIR" ]; then
   exit 1
 fi
 
-OUT_DEVICE="$PROJECT_ROOT/entry/src/ohosTest/ets/test/ConfCorpusData.ets"
+OUT_DEVICE="$PROJECT_ROOT/wg_tunnel/src/ohosTest/ets/test/ConfCorpusData.ets"
 
 # 将单个 conf 文件内容转义为 ArkTS 字符串字面量（\r 剥除、\ 与 " 转义、行尾拼 \n）
 emit_case() {
@@ -52,6 +52,6 @@ emit_case() {
 
 OK_COUNT=$(ls "$CORPUS_DIR"/ok_*.conf 2>/dev/null | wc -l | tr -d ' ')
 FAIL_COUNT=$(ls "$CORPUS_DIR"/fail_*.conf 2>/dev/null | wc -l | tr -d ' ')
-# 双写：LocalUnit（wg_tunnel/src/test）与设备整链测试（entry/src/ohosTest）共用同一份生成内容
+# 双写：LocalUnit（wg_tunnel/src/test）与设备整链测试（wg_tunnel/src/ohosTest）共用同一份生成内容
 cp "$OUT" "$OUT_DEVICE"
-echo "conf 语料已生成: wg_tunnel/src/test/ConfCorpusData.ets + entry/src/ohosTest/ets/test/ConfCorpusData.ets (ok=$OK_COUNT, fail=$FAIL_COUNT)"
+echo "conf 语料已生成: wg_tunnel/src/test/ConfCorpusData.ets + wg_tunnel/src/ohosTest/ets/test/ConfCorpusData.ets (ok=$OK_COUNT, fail=$FAIL_COUNT)"

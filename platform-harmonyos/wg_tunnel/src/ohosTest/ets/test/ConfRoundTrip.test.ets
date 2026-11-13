@@ -15,15 +15,11 @@
  */
 import { describe, it, expect } from '@ohos/hypium';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import {
-  WireGuard,
-  WGConf,
-  WGConfPeer,
-  WGDBConf,
-  AppFilterMode,
-  resolveAppFilterMode,
-} from 'wg_tunnel';
-import { OK_CASES, FAIL_CASES, CorpusCase } from './ConfCorpusData';
+import { WireGuard } from '../../../main/ets/model/WGHelper';
+import { WGConf, AppFilterMode } from '../../../main/ets/model/entity/napi_entity';
+import { WGDBConf } from '../../../main/ets/model/entity/WGConfigEntity';
+import { resolveAppFilterMode } from '../../../main/ets/model/entity/AppFilterMode';
+import { OK_CASES, FAIL_CASES } from './ConfCorpusData';
 
 /**
  * conf 整链能力设备测试（真 .so + 真 napi 胶水）

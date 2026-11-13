@@ -119,11 +119,11 @@ docker run --rm -v /mnt/c/Users/Leojay/workspace-wireguard/wireguard-CLJF:/work 
 |---|---|---|
 | L1 C 纯逻辑 | Docker `ctest -R conf_corpus`（64 例） | conf 解析/导出/round-trip 幂等的 C 层规则 |
 | L2 ArkTS 参数级规则 | `sh platform-harmonyos/tests/run-local-unit-test.sh`（106 例，pre-commit 强制） | 读写校验（readIpArea/readIpAreaList）、回退/迁移/文本化、跨层参数规则一致 |
-| L3 ArkTS 整链能力 | ohosTest 设备测试（entry/src/ohosTest，需真机/模拟器在线） | 用户 conf → `WireGuard.readWgConf`（真 .so + 真 napi 胶水）读取断言 + appFilterMode 导入物化 → `dbConfig2ConfFileContent` 导出 → 再导回逐字段一致 → fail 全拒绝 |
+| L3 ArkTS 整链能力 | ohosTest 设备测试（wg_tunnel/src/ohosTest，需真机/模拟器在线） | 用户 conf → `WireGuard.readWgConf`（真 .so + 真 napi 胶水）读取断言 + appFilterMode 导入物化 → `dbConfig2ConfFileContent` 导出 → 再导回逐字段一致 → fail 全拒绝 |
 
 - L3 运行（设备在线后）：
-  `python <hmos-instrument-test skill>/scripts/run_instrument_test.py --project-path <platform-harmonyos 绝对路径> --module entry --no-coverage --scope ConfRoundTrip`
-- 语料经 `platform-harmonyos/tests/gen-conf-corpus.sh` 生成内嵌数据，**双写** wg_tunnel/src/test（L2）与 entry/src/ohosTest（L3），每次 LocalUnit 前自动再生成。
+  `python <hmos-instrument-test skill>/scripts/run_instrument_test.py --project-path <platform-harmonyos 绝对路径> --module wg_tunnel --no-coverage --scope ConfRoundTrip`
+- 语料经 `platform-harmonyos/tests/gen-conf-corpus.sh` 生成内嵌数据，**双写** wg_tunnel/src/test（L2 LocalUnit）与 wg_tunnel/src/ohosTest（L3 设备测试），每次 LocalUnit 前自动再生成。
 
 ## 新增用例流程
 
