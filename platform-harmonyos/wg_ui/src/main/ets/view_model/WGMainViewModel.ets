@@ -298,7 +298,9 @@ export class MainItemData {
       this.isClick = false
       this.toggleEnable = false;
       // 解析配置并交统一执行器：意图先行 → 联动刷新(纯显示) → id校验后执行
-      const config = JSON.parse(this.data.config!) as WGDBConf;
+      let config = JSON.parse(this.data.config!) as WGDBConf;
+      // 本路径直接解析原始表数据，绕过 DAO 解析入口——显式补一次黑白名单旧参数自动迁移
+      config = WireGuard.helper.config.migrateAppFilterMode(this.id, config);
       vpnToggleService.requestVpnToggle(context, this.id, isOn, config,
         () => {
           this.vm.refreshRowStates();

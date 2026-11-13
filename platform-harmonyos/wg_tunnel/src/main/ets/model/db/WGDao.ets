@@ -17,6 +17,8 @@
 import { ORM } from '@ibestservices/ibest-orm';
 import { JSON } from '@kit.ArkTS';
 import { WGDBConf } from '../entity/WGConfigEntity';
+import { resolveAppFilterMode } from '../entity/AppFilterMode';
+import { LLog } from '../../tools/LLog';
 import WgConfigTable from './table/WgConfigTable';
 
 const TAG = "db"
@@ -43,6 +45,7 @@ export default class WGDao {
 
   /**
    * 全量配置（JSON 反序列化，过滤空行）
+   * 解析时自动迁移黑白名单旧参数（无显式 appFilterMode 的旧配置按映射规则写回新参数）
    * @param qw 排序参数（可选）；分享页等列表传入与主页一致的偏好保证两端同序
    */
   allDBConfig(qw?: QueryWhere): WGDBConf[] {
@@ -55,7 +58,8 @@ export default class WGDao {
         return it.config && it.config.length > 0
       })
       .map((it) => {
-        return JSON.parse(it.config) as WGDBConf
+        const dbConf = JSON.parse(it.config) as WGDBConf
+        return (it.id !== undefined) ? this.migrateAppFilterMode(it.id, dbConf) : dbConf
       })
   }
 
@@ -67,7 +71,26 @@ export default class WGDao {
     if (!result || !result.config || result.config?.length == 0) {
       return undefined;
     }
-    return JSON.parse(result.config) as WGDBConf
+    return this.migrateAppFilterMode(id, JSON.parse(result.config) as WGDBConf)
+  }
+
+  /**
+   * 黑白名单旧参数自动迁移（双列表重构 65a2314 的前向兼容）
+   * 识别无显式 appFilterMode 的旧配置，按映射规则推断生效模式并写回新参数：
+   * included 非空 → INCLUDED；否则 excluded 非空 → EXCLUDED；均空 → NONE。
+   * 两份数组原样保留；已有新参数则原样返回（零开销，每配置仅首次触碰时迁移一次）。
+   * DAO 解析入口（allDBConfig/getConfigForId）已内嵌；直接解析原始表数据的调用方
+   * （如主页行开关）显式调用补齐
+   */
+  migrateAppFilterMode(id: number, dbConf: WGDBConf): WGDBConf {
+    if (dbConf.conf.inter.appFilterMode !== undefined) {
+      return dbConf;
+    }
+    dbConf.conf.inter.appFilterMode = resolveAppFilterMode(
+      undefined, dbConf.conf.inter.excludedApplications, dbConf.conf.inter.includedApplications);
+    this.updateConfig(id, dbConf);
+    LLog.info(TAG, `配置 "${dbConf.name}" 黑白名单旧参数已自动迁移：appFilterMode=${dbConf.conf.inter.appFilterMode}`);
+    return dbConf;
   }
 
   insertNewConfig(config: WGDBConf | WGDBConf[]) {
