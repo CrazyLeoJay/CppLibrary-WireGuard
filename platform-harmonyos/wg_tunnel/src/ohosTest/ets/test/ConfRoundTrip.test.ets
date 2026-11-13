@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 import { describe, it, expect } from '@ohos/hypium';
+
 import { WireGuard } from '../../../main/ets/model/WGHelper';
 import { WGConf, AppFilterMode } from '../../../main/ets/model/entity/napi_entity';
 import { WGDBConf } from '../../../main/ets/model/entity/WGConfigEntity';
@@ -31,8 +32,13 @@ import { OK_CASES, FAIL_CASES } from './ConfCorpusData';
  *    同时验证 napi 双向转换无损；
  * 3. 拒绝能力：非法 conf（语料 16 fail）必须被拒绝。
  *
- * 失败定位：所有断言错误收集后统一断言，明细经官方链式 .message() 直接落测试结果。
+ * 失败定位：所有断言错误收集后统一断言，明细经官方链式 .message() 直接落测试结果；
+ * 每个用例跑完（无论成败）经 console.info 输出统计摘要（前缀 ConfCorpus——测试进程
+ * hilog.info 受流控可能被丢弃，console 通道实测稳定；跑完
+ * `hdc shell "hilog -x | grep 'ConfCorpus \['"` 查看全量统计与异常明细）。
  */
+
+const TAG = 'ConfCorpus';
 
 /** 与 C 解析器语义对齐的键值提取（多行累加、键名小写、注释剥除） */
 function collectValues(content: string, key: string): string[] {
@@ -210,9 +216,19 @@ export default function confRoundTripTest() {
     // 1. 导入能力：30 ok 全量——读取成功 + 语料交叉一致 + appFilterMode 导入即物化
     it('导入能力_语料全量读取一致_含appFilterMode物化', 0, async () => {
       const errors: string[] = [];
+      // 统计计数（全绿也输出，供核对覆盖面）
+      let readOk = 0;
+      let modeNone = 0;
+      let modeExcluded = 0;
+      let modeIncluded = 0;
+      let dnsIpEntries = 0;
+      let dnsSkippedEntries = 0;
+      let totalAddressEntries = 0;
+      let totalAllowedIpEntries = 0;
       for (const testCase of OK_CASES) {
         try {
           const conf = await WireGuard.readWgConf(testCase.content);
+          readOk += 1;
 
           // appFilterMode 导入即物化（导入链路 WGHelper.readWgConf 写入显式字段）
           const expectMode = resolveAppFilterMode(
@@ -220,9 +236,17 @@ export default function confRoundTripTest() {
           if (conf.inter.appFilterMode !== expectMode) {
             errors.push(`${testCase.name}: appFilterMode=${conf.inter.appFilterMode} 期望=${expectMode}`);
           }
+          if (conf.inter.appFilterMode === AppFilterMode.NONE) {
+            modeNone += 1;
+          } else if (conf.inter.appFilterMode === AppFilterMode.EXCLUDED) {
+            modeExcluded += 1;
+          } else if (conf.inter.appFilterMode === AppFilterMode.INCLUDED) {
+            modeIncluded += 1;
+          }
 
           // Address 交叉一致（数量 + 逐条 ip 文本，历史括号剥除后比对）
           const addrEntries = splitEntries(collectValues(testCase.content, 'Address'));
+          totalAddressEntries += addrEntries.length;
           const areas = conf.inter.ipAreas ?? [];
           if (areas.length !== addrEntries.length) {
             errors.push(`${testCase.name}: ipAreas ${areas.length}!=语料 ${addrEntries.length}`);
@@ -242,8 +266,11 @@ export default function confRoundTripTest() {
             const bare = stripBrackets(entry);
             if (await WireGuard.Tools.isIpv4(bare) || await WireGuard.Tools.isIpv6(bare)) {
               expectDnsCount += 1;
+            } else {
+              dnsSkippedEntries += 1;
             }
           }
+          dnsIpEntries += expectDnsCount;
           if ((conf.inter.dns ?? []).length !== expectDnsCount) {
             errors.push(`${testCase.name}: dns ${(conf.inter.dns ?? []).length}!=语料IP条目 ${expectDnsCount}`);
           }
@@ -261,6 +288,7 @@ export default function confRoundTripTest() {
           } else {
             for (let i = 0; i < conf.peers.length; i++) {
               const section = sections.filter((it) => it.publicKey === uniqueKeys[i])[0];
+              totalAllowedIpEntries += section.allowedIps.length;
               if (conf.peers[i].allowedIPs.length !== section.allowedIps.length) {
                 errors.push(`${testCase.name}: peers[${i}].allowedIPs 数不一致`);
               }
@@ -277,6 +305,12 @@ export default function confRoundTripTest() {
           errors.push(`${testCase.name}: 读取异常 ${JSON.stringify(e)}`);
         }
       }
+      // 统计摘要：全绿也输出（tag=ConfCorpus），失败时附加异常明细
+      console.info(`${TAG} [导入能力] 语料 ${OK_CASES.length} 份：读取成功 ${readOk}、异常 ${errors.length}；` +
+        `appFilterMode 物化分布 NONE=${modeNone}/EXCLUDED=${modeExcluded}/INCLUDED=${modeIncluded}；` +
+        `Address 条目 ${totalAddressEntries}、AllowedIPs 条目 ${totalAllowedIpEntries}、` +
+        `DNS IP 条目 ${dnsIpEntries}（非IP跳过 ${dnsSkippedEntries}）` +
+        `${errors.length > 0 ? `；失败明细: ${errors.join(' | ')}` : ''}`);
       // 官方推荐链式失败消息（hypium Assert.message），失败明细直接落测试结果
       expect(errors.length).message(`导入能力失败明细: ${errors.join(' | ')}`).assertEqual(0);
     });
@@ -284,6 +318,7 @@ export default function confRoundTripTest() {
     // 2. 导出能力 + round-trip：导出官方格式 → 再导回 → 逐字段一致（验证 napi 双向转换）
     it('导出能力_round_trip全量字段一致', 0, async () => {
       const errors: string[] = [];
+      let roundTripOk = 0;
       for (const testCase of OK_CASES) {
         try {
           const first = await WireGuard.readWgConf(testCase.content);
@@ -293,17 +328,23 @@ export default function confRoundTripTest() {
           const diffs = diffConf(first, second);
           if (diffs.length > 0) {
             errors.push(`${testCase.name}: ${diffs.join(',')}`);
+          } else {
+            roundTripOk += 1;
           }
         } catch (e) {
           errors.push(`${testCase.name}: 导出/回读异常 ${JSON.stringify(e)}`);
         }
       }
+      console.info(`${TAG} [导出能力] 语料 ${OK_CASES.length} 份：导出→回读字段全一致 ${roundTripOk}、` +
+        `不一致/异常 ${errors.length}（napi 双向转换）` +
+        `${errors.length > 0 ? `；失败明细: ${errors.join(' | ')}` : ''}`);
       expect(errors.length).message(`round-trip 失败明细: ${errors.join(' | ')}`).assertEqual(0);
     });
 
     // 3. 拒绝能力：16 fail 全量——非法 conf 必须被 readWgConf 拒绝
     it('拒绝能力_非法语料全部拒绝', 0, async () => {
       const errors: string[] = [];
+      let thrownOk = 0;
       for (const testCase of FAIL_CASES) {
         let thrown = false;
         try {
@@ -311,10 +352,15 @@ export default function confRoundTripTest() {
         } catch (e) {
           thrown = true;
         }
-        if (!thrown) {
+        if (thrown) {
+          thrownOk += 1;
+        } else {
           errors.push(`${testCase.name}: 未被拒绝`);
         }
       }
+      console.info(`${TAG} [拒绝能力] 非法语料 ${FAIL_CASES.length} 份：正常抛出错误 ${thrownOk}、` +
+        `漏拒 ${errors.length}` +
+        `${errors.length > 0 ? `；漏拒明细: ${errors.join(' | ')}` : ''}`);
       expect(errors.length).message(`拒绝能力失败明细: ${errors.join(' | ')}`).assertEqual(0);
     });
   });
