@@ -23,7 +23,10 @@
  * 要求路由与网关同族，IPv4 网关配不上 ::/0 路由 → 401 参数错误整体失败。
  * 策略：缺同族接口地址的路由段降级跳过（其余流量正常走隧道并告警），
  * 仅当全部路由都被跳过时才整体失败（见 WGConnect.makeVpnConfig）。
+ * 连接前由编辑/预览界面用下方判定函数提前向用户告警（见 isIpv6RouteUnmatched*）。
  */
+import { IPAddressArea } from './entity/napi_entity';
+import { isIpv6Literal } from './ParamsRegex';
 
 /** 路由/DNS 降级跳过统计（kept=成功保留的路由段数） */
 export interface RouteSkipSummary {
@@ -62,4 +65,47 @@ export function buildRouteSkipWarning(s: RouteSkipSummary): string {
     msgs.push(`已忽略 ${s.skippedDns} 条非IP的DNS配置`);
   }
   return msgs.join('；');
+}
+
+// ===== 连接前提前告警判定（编辑/预览界面用） =====
+
+/** 去掉地址段两端方括号与 CIDR 掩码：[fd00::2]/64 → fd00::2（先剥掩码再剥括号） */
+function bareIpLiteral(seg: string): string {
+  let s = seg.trim();
+  const slash = s.indexOf('/');
+  if (slash >= 0) {
+    s = s.substring(0, slash);
+  }
+  if (s.startsWith('[') && s.endsWith(']')) {
+    s = s.substring(1, s.length - 1);
+  }
+  return s;
+}
+
+/** 逗号分隔的输入串（局域网IP 或 路由段）中是否含 IPv6 字面量 */
+export function containsIpv6InInput(input?: string): boolean {
+  if (!input || input.length === 0) {
+    return false;
+  }
+  return input.split(',').some((seg: string) => isIpv6Literal(bareIpLiteral(seg)));
+}
+
+/**
+ * 编辑页实时告警判定：路由段输入含 IPv6 而接口局域网IP 无 IPv6
+ * 命中时连接期这些 IPv6 段将被降级跳过（见 makeVpnConfig）
+ */
+export function isIpv6RouteUnmatchedByInput(vpnAddressInput?: string, allowedIpsInput?: string): boolean {
+  return containsIpv6InInput(allowedIpsInput) && !containsIpv6InInput(vpnAddressInput);
+}
+
+/**
+ * 预览页告警判定（结构化数据）：任一 Peer 路由段含 IPv6 而接口地址无 IPv6
+ */
+export function isIpv6RouteUnmatched(vpnIps: IPAddressArea[], peersAllowedIps: IPAddressArea[][]): boolean {
+  const hasIpv6Address = vpnIps.some((it: IPAddressArea) => !it.address.isIpv4);
+  if (hasIpv6Address) {
+    return false;
+  }
+  return peersAllowedIps.some((peerIps: IPAddressArea[]) =>
+    peerIps.some((it: IPAddressArea) => !it.address.isIpv4));
 }

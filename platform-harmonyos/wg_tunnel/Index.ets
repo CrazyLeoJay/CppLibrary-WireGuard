@@ -54,6 +54,8 @@ export * from './src/main/ets/model/entity/AppFilterMode';
 
 export * from './src/main/ets/model/entity/AppFilterMeta';
 
+export * from './src/main/ets/model/RouteSkipPolicy';
+
 export * from './src/main/ets/model/ClipboardParser';
 
 export * from './src/main/ets/model/WGSettingsPrefs';

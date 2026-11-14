@@ -14,8 +14,9 @@
  * limitations under the License.
  */
 import { describe, it, expect } from '@ohos/hypium';
-import { RouteSkipSummary, hasRouteSkip, buildRouteSkipWarning } from '../main/ets/model/RouteSkipPolicy';
+import { RouteSkipSummary, hasRouteSkip, buildRouteSkipWarning, containsIpv6InInput, isIpv6RouteUnmatchedByInput, isIpv6RouteUnmatched } from '../main/ets/model/RouteSkipPolicy';
 import { isIpLiteral } from '../main/ets/model/ParamsRegex';
+import { IPAddressArea } from '../main/ets/model/entity/napi_entity';
 
 /**
  * VPN路由/DNS降级跳过策略单元测试
@@ -97,4 +98,69 @@ export default function routeSkipPolicyTest() {
       expect(isIpLiteral('')).assertFalse();
     });
   });
+
+  describe('IPv6缺同族提前告警判定', () => {
+    // ===== containsIpv6InInput =====
+
+    it('输入串含IPv6_全零与ULA与方括号与掩码', 0, () => {
+      expect(containsIpv6InInput('::/0')).assertTrue();
+      expect(containsIpv6InInput('0.0.0.0/0,::/0')).assertTrue();
+      expect(containsIpv6InInput('fd00::/8')).assertTrue();
+      expect(containsIpv6InInput('[fd00::2]/64')).assertTrue();
+      expect(containsIpv6InInput('10.0.0.2/24, 240e:56::8888')).assertTrue();
+    });
+
+    it('输入串不含IPv6_纯v4与空与非法', 0, () => {
+      expect(containsIpv6InInput('0.0.0.0/0')).assertFalse();
+      expect(containsIpv6InInput('10.0.0.2/24,192.168.1.0/24')).assertFalse();
+      expect(containsIpv6InInput('')).assertFalse();
+      expect(containsIpv6InInput(undefined)).assertFalse();
+      expect(containsIpv6InInput('abc,999.1.1.1')).assertFalse();
+    });
+
+    // ===== isIpv6RouteUnmatchedByInput（编辑页实时告警） =====
+
+    it('编辑页_华硕场景_路由含v6接口纯v4_告警', 0, () => {
+      expect(isIpv6RouteUnmatchedByInput('10.10.10.2/24', '0.0.0.0/0,::/0')).assertTrue();
+    });
+
+    it('编辑页_接口双栈_不告警', 0, () => {
+      expect(isIpv6RouteUnmatchedByInput('10.0.0.2/24, fd00::2/64', '0.0.0.0/0,::/0')).assertFalse();
+    });
+
+    it('编辑页_路由纯v4_不告警', 0, () => {
+      expect(isIpv6RouteUnmatchedByInput('10.10.10.2/24', '0.0.0.0/0')).assertFalse();
+    });
+
+    it('编辑页_接口为空或输入为空_不误报', 0, () => {
+      expect(isIpv6RouteUnmatchedByInput(undefined, '0.0.0.0/0')).assertFalse();
+      expect(isIpv6RouteUnmatchedByInput('10.0.0.2/24', undefined)).assertFalse();
+    });
+
+    // ===== isIpv6RouteUnmatched（预览页结构化判定） =====
+
+    it('预览页_路由v6接口纯v4_告警', 0, () => {
+      const vpnIps: IPAddressArea[] = [area('10.10.10.2', true)];
+      const peers: IPAddressArea[][] = [[area('0.0.0.0', true), area('::', false)]];
+      expect(isIpv6RouteUnmatched(vpnIps, peers)).assertTrue();
+    });
+
+    it('预览页_双栈接口_不告警', 0, () => {
+      const vpnIps: IPAddressArea[] = [area('10.0.0.2', true), area('fd00::2', false)];
+      const peers: IPAddressArea[][] = [[area('::', false)]];
+      expect(isIpv6RouteUnmatched(vpnIps, peers)).assertFalse();
+    });
+
+    it('预览页_多Peer任一含v6即告警_空peers不告警', 0, () => {
+      const vpnIps: IPAddressArea[] = [area('10.0.0.2', true)];
+      const peersMixed: IPAddressArea[][] = [[area('10.0.0.0', true)], [area('fd00::', false)]];
+      expect(isIpv6RouteUnmatched(vpnIps, peersMixed)).assertTrue();
+      expect(isIpv6RouteUnmatched(vpnIps, [])).assertFalse();
+    });
+  });
+}
+
+/** 构造 IPAddressArea 测试数据 */
+function area(ip: string, isIpv4: boolean): IPAddressArea {
+  return { address: { ip: ip, isIpv4: isIpv4 }, cidr: -1 };
 }

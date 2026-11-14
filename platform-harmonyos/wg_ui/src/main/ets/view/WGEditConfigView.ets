@@ -20,7 +20,7 @@ import { SymbolGlyphModifier } from '@ohos.arkui.modifier';
 import { DiyTextInput as WgCardTextInput } from './component/DiyTextInput';
 import PeerEditConfig from 'wg_tunnel/src/main/ets/model/entity/PeerEditConfig';
 import WGEditConfigParams from '../entity/WGEditConfigParams';
-import { LLog, DnsResolveMode, DnsScope, AppFilterMode, AppFilterItem } from 'wg_tunnel';
+import { LLog, DnsResolveMode, DnsScope, AppFilterMode, AppFilterItem, isIpv6RouteUnmatchedByInput } from 'wg_tunnel';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { cardMaterial, supportsImmersiveMaterial } from '../ui/WGImmersiveMaterial';
 
@@ -578,6 +578,18 @@ struct PeerEditCardView {
         tag: "路由的IP地址（段）",
         inputFilter: this.vm.inputRegex.noSpace,
       })
+      // 实时告警：路由段含IPv6而接口局域网IP无IPv6（如华硕导出0.0.0.0/0,::/0配纯v4接口），
+      // 连接期这些IPv6段将被降级跳过（IPv6流量不走VPN），提前告知并在局域网IP中补配即可
+      if (isIpv6RouteUnmatchedByInput(this.vm.client.vpnAddress, this.data.allowedIpsInput)) {
+        Row() {
+          Text('路由段含IPv6，但局域网IP未配置IPv6地址：连接时将跳过IPv6段（IPv6流量不走VPN）')
+            .fontColor($r('app.color.wg_status_error'))
+            .fontSize('12fp')
+            .layoutWeight(1)
+        }
+        .alignSelf(ItemAlign.Start)
+        .padding({ left: 2 })
+      }
       Row() {
         Text($r('app.string.seek_router_value_desc'))
           .fontSize('12fp')

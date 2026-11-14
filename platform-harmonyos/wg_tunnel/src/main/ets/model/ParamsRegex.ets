@@ -164,3 +164,11 @@ export function isIpLiteral(host: string): boolean {
   const type = detectAddressType(host);
   return type === AddressType.IPV4 || type === AddressType.IPV6;
 }
+
+/**
+ * 同步判定字符串是否为 IPv6 字面量（不含端口、掩码、方括号）
+ * 用于编辑/预览界面"路由含IPv6但接口无IPv6地址"的提前告警
+ */
+export function isIpv6Literal(host: string): boolean {
+  return detectAddressType(host) === AddressType.IPV6;
+}

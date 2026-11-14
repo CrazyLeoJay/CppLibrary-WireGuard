@@ -27,7 +27,8 @@ import {
   getDnsMode,
   dnsModeDesc,
   AppFilterMode,
-  resolveAppFilterMode
+  resolveAppFilterMode,
+  isIpv6RouteUnmatched
 } from 'wg_tunnel';
 import { cardMaterial, supportsImmersiveMaterial } from '../ui/WGImmersiveMaterial';
 import { WireGuard } from 'wg_tunnel/src/main/ets/model/WGHelper';
@@ -291,6 +292,15 @@ struct InterfaceCardView {
         Column({ space: ConfigColumnSpace }) {
           Text('局域网IP地址').width('100%').TagStyle()
           Text(this.vm.getWlanIp!!).width('100%').TagContentStyle()
+          // 提前告警：路由段含IPv6而接口无IPv6地址（如华硕导出0.0.0.0/0,::/0配纯v4接口），
+          // 连接期这些IPv6段将被降级跳过（IPv6流量不走VPN），在编辑页局域网IP中补配即可
+          if (isIpv6RouteUnmatched(Tools.getIpAreas(this.data.conf.inter),
+            this.data.conf.peers.map((p: WGConfPeer) => p.allowedIPs))) {
+            Text('路由段含IPv6，但局域网IP未配置IPv6地址：连接时将跳过IPv6段（IPv6流量不走VPN）')
+              .width('100%')
+              .fontColor($r('app.color.wg_status_error'))
+              .fontSize('12fp')
+          }
         }
 
         Column({ space: ConfigColumnSpace }) {
