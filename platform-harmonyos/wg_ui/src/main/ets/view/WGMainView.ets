@@ -47,31 +47,56 @@ interface WgDeleteFx {
 }
 
 /**
- * 删除消散粒子：一次性爆发——count为总量、高emitRate在约0.2s内全部射出，
- * lifetime 500±200ms 自然消亡；颜色在删除红与中性灰间随机插值，深浅色均可读。
- * 粒子密度调优：count 72→180、emitRate 360→900（爆发窗口仍约0.2s）
+ * 删除消散粒子：对齐系统消除动效的"细腻烟尘"质感——小颗粒、高密度、
+ * 快速淡出、轻微上飘（acceleration 向上），两层发射器叠加层次：
+ * 1) 细尘层：radius 1、量大约 420，高速射出后 450±150ms 消散（覆盖行主体）；
+ * 2) 主消散层：radius 2、量约 160，慢速漂散 650±250ms（余韵拖尾）。
+ * 颜色在删除红与中性灰间随机插值，深浅色均可读；一次性爆发窗口 ≤0.15s。
  */
 function buildDeleteDissolveParticle(): ParticleOptions<ParticleType, ParticleUpdater,
   ParticleUpdater, ParticleUpdater, ParticleUpdater, ParticleUpdater, ParticleUpdater>[] {
-  return [{
-    emitter: {
-      particle: {
-        type: ParticleType.POINT,
-        config: { radius: 4 },
-        count: 180,
-        lifetime: 500,
-        lifetimeRange: 200
+  return [
+    {
+      emitter: {
+        particle: {
+          type: ParticleType.POINT,
+          config: { radius: 1 },
+          count: 420,
+          lifetime: 450,
+          lifetimeRange: 150
+        },
+        emitRate: 4800,
+        shape: ParticleEmitterShape.RECTANGLE,
+        position: ['50%', '50%'],
+        size: ['100%', '100%']
       },
-      emitRate: 900,
-      shape: ParticleEmitterShape.RECTANGLE,
-      position: ['50%', '50%'],
-      size: ['100%', '100%']
+      velocity: { speed: [30, 90], angle: [-180, 180] },
+      acceleration: { speed: { range: [20, 30] }, angle: { range: [-100, -80] } }, // 轻微上飘（烟尘感）
+      color: { range: ['#FFE84026', '#FFBBBBBB'] },
+      opacity: { range: [0.4, 0.9] },
+      scale: { range: [0.5, 1.0] }
     },
-    velocity: { speed: [40, 140], angle: [-180, 180] },
-    color: { range: ['#FFE84026', '#FFBBBBBB'] },
-    opacity: { range: [0.5, 1.0] },
-    scale: { range: [0.5, 1.2] }
-  }];
+    {
+      emitter: {
+        particle: {
+          type: ParticleType.POINT,
+          config: { radius: 2 },
+          count: 160,
+          lifetime: 650,
+          lifetimeRange: 250
+        },
+        emitRate: 1800,
+        shape: ParticleEmitterShape.RECTANGLE,
+        position: ['50%', '50%'],
+        size: ['100%', '100%']
+      },
+      velocity: { speed: [15, 60], angle: [-180, 180] },
+      acceleration: { speed: { range: [12, 24] }, angle: { range: [-100, -80] } },
+      color: { range: ['#FFE84026', '#FFBBBBBB'] },
+      opacity: { range: [0.3, 0.8] },
+      scale: { range: [0.4, 1.0] }
+    }
+  ];
 }
 
 @Builder
