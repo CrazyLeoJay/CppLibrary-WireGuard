@@ -39,7 +39,7 @@ export default class PeerEditConfig {
   @Trace publicKey?: string; // 对等节点的PublicKey
   @Trace preSharedKey?: string; // 预共享密钥。可选
   @Trace address?: string;
-  @Trace allowedIpsInput: string = "0.0.0.0/0"; // 允许访问的IP规则 必须是IP段
+  @Trace allowedIpsInput: string = "0.0.0.0/0"; // 允许访问的IP规则（AllowedIPs）：支持IPv4/IPv6段，英文逗号分隔，掩码可省略（自动补全32/128）
   @Trace keepaliveInterval: string = "25"; // 保活时间间隔 s，新建默认25；显式0/清空=不发心跳
 
   @Trace addressCheckMessage: string = "";
@@ -49,7 +49,7 @@ export default class PeerEditConfig {
   @Trace dnsScope: DnsScope = DnsScope.PREFER_WAN; // 解析范围：优先广域网/优先本地
   @Trace dnsTestResult: string = ""; // DNS解析测试结果
 
-  // 允许访问的IP规则
+  // 允许访问的IP规则（英文逗号拆分为IPv4/IPv6段数组）
   get allowedIps(): string[] {
     if (!this.allowedIpsInput) {
       return [];
