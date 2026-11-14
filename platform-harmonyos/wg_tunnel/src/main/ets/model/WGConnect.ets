@@ -21,6 +21,8 @@ import { LLog } from '../tools/LLog';
 import WGAppException from '../error/WGAppException';
 import { IPAddressArea, PeerConfig, StreamLogMessage, AppFilterMode } from './entity/napi_entity';
 import { resolveAppFilterMode } from './entity/AppFilterMode';
+import { RouteSkipSummary, buildRouteSkipWarning } from './RouteSkipPolicy';
+import { isIpLiteral } from './ParamsRegex';
 import { WireGuard } from './WGHelper';
 import Tools from '../tools/tools';
 import { dnsResolveByMode, getDnsMode, getDnsScope } from '../tools/DnsResolve';
@@ -50,6 +52,8 @@ export class VpnConnHelper {
   private config: WGDeviceConfig;
   /** 最近一次fd的protect任务：swapSocket等待其完成后才返回，密封"新fd未保护先发包"窗口 */
   private latestProtectTask?: Promise<void>;
+  /** 路由/DNS降级告警是否已提示过（每次连接实例仅一次，避免重建隧道时重复打扰） */
+  private routeSkipNotified: boolean = false;
 
   constructor(vpnConnection: vpnExtension.VpnConnection, config: WGDeviceConfig) {
     this.vpnConnection = vpnConnection;
@@ -92,7 +96,8 @@ export class VpnConnHelper {
    */
   async startServer() {
     LLog.info(TAG, "start server")
-    const vpnConfig = makeVpnConfig(this.config)
+    const built = makeVpnConfig(this.config)
+    const vpnConfig = built.vpnConfig
     LLog.debug(TAG, `vpnConfig: ${JSON.stringify(vpnConfig)}`)
 
     // 启动并创建一个 socketFd
@@ -125,6 +130,24 @@ export class VpnConnHelper {
     LLog.info(TAG, "client start fd=%d", tunFd)
     await this.client.start(tunFd);
     LLog.info(TAG, "VPN 启动成功")
+    this.notifyRouteSkipOnce(built.skip)
+  }
+
+  /**
+   * 路由/DNS降级告警（连接成功后的非异常提示，type=route_skip）：
+   * 每次连接实例只提示一次，避免网络切换重建隧道时重复打扰
+   */
+  private notifyRouteSkipOnce(skip: RouteSkipSummary): void {
+    if (this.routeSkipNotified) {
+      return;
+    }
+    const warning = buildRouteSkipWarning(skip);
+    if (warning.length === 0) {
+      return;
+    }
+    this.routeSkipNotified = true;
+    LLog.warn(TAG, `VPN配置降级：${warning}`);
+    WireGuard.event.publishVpnThrow({ type: 'route_skip', message: warning });
   }
 
   /**
@@ -150,12 +173,23 @@ export class VpnConnHelper {
 }
 
 /**
- * 将客户端配置转为Vpn配置
+ * 将客户端配置转为Vpn配置（含降级跳过统计）
+ *
+ * 路由网关按地址族匹配本端同族接口地址（系统 create() 要求路由与网关同族）。
+ * 缺同族地址的路由段降级跳过不阻断整体连接（如华硕开 IPv6 导出
+ * AllowedIPs=0.0.0.0/0,::/0 而接口仅配 IPv4：跳过 ::/0，IPv4 正常走隧道并告警）；
+ * 仅当全部路由都被跳过时抛异常指引配置同族地址（此时隧道无意义）。
+ * DNS 中非 IP 字面量条目（域名等）同样无法下发给系统，一并过滤计入告警。
  *
  * @param config
- * @returns
+ * @returns vpnConfig 系统VPN配置；skip 降级跳过统计（连接成功后用于告警）
  */
-export function makeVpnConfig(config: WGDeviceConfig): vpnExtension.VpnConfig {
+export interface VpnConfigBuildResult {
+  vpnConfig: vpnExtension.VpnConfig;
+  skip: RouteSkipSummary;
+}
+
+export function makeVpnConfig(config: WGDeviceConfig): VpnConfigBuildResult {
   // 接口地址列表（v4/v6 多地址双栈），剥方括号兜底历史导入数据
   const vpnIps = config.vpn.vpnIps;
   if (vpnIps.length === 0) {
@@ -175,18 +209,24 @@ export function makeVpnConfig(config: WGDeviceConfig): vpnExtension.VpnConfig {
   if (config.peers.length == 0) {
     throw new WGAppException("未配置Peer");
   }
-  // 路由网关按地址族匹配本端同族接口地址：v4 路由用 v4 地址网关、v6 路由用 v6 地址网关
+  // 路由网关按地址族匹配本端同族接口地址：v4 路由用 v4 地址网关、v6 路由用 v6 地址网关；
+  // 缺同族地址的段降级跳过（见函数头注释），全部被跳过则无法建立任何隧道路由
   const ipv4Gateway = vpnIps.find((it: IPAddressArea) => it.address.isIpv4);
   const ipv6Gateway = vpnIps.find((it: IPAddressArea) => !it.address.isIpv4);
-  const routes: vpnExtension.RouteInfo[] = config.peers.map((peer) => {
-    const remoteIp = peer.endpoint;
-    return peer.allowedIps.map((allowed: IPAddressArea) => {
+  const skip: RouteSkipSummary = { kept: 0, skippedIpv4: 0, skippedIpv6: 0, skippedDns: 0 };
+  const routes: vpnExtension.RouteInfo[] = [];
+  for (const peer of config.peers) {
+    for (const allowed of peer.allowedIps) {
       const gateway = allowed.address.isIpv4 ? ipv4Gateway : ipv6Gateway;
-      if (!gateway) {
-        throw new WGAppException(
-          `Peer 路由包含 IPv${allowed.address.isIpv4 ? 4 : 6} 段，需要配置同族（IPv${allowed.address.isIpv4 ? 4 : 6}）局域网地址`);
+      if (gateway === undefined) {
+        if (allowed.address.isIpv4) {
+          skip.skippedIpv4++;
+        } else {
+          skip.skippedIpv6++;
+        }
+        continue;
       }
-      return {
+      routes.push({
         interface: "vpn-tun",
         destination: {
           address: { address: stripIpv6Brackets(allowed.address.ip), family: allowed.address.isIpv4 ? 1 : 2 },
@@ -199,14 +239,31 @@ export function makeVpnConfig(config: WGDeviceConfig): vpnExtension.VpnConfig {
         },
         hasGateway: true,
         isDefaultRoute: true,
-      } as vpnExtension.RouteInfo
-    })
-  }).flat()
+      } as vpnExtension.RouteInfo);
+    }
+  }
+  if (routes.length === 0 && skip.skippedIpv4 + skip.skippedIpv6 > 0) {
+    const family = skip.skippedIpv4 > 0 ? 4 : 6;
+    throw new WGAppException(
+      `Peer 路由仅含 IPv${family} 段且未配置同族（IPv${family}）局域网地址，无法建立VPN路由`);
+  }
+  skip.kept = routes.length;
+
+  // DNS 仅接受 IP 字面量：域名等条目下发系统会报参数错误（401），过滤后告警
+  const dnsAddresses: string[] = [];
+  for (const it of dns) {
+    const ip = stripIpv6Brackets(it.ip);
+    if (isIpLiteral(ip)) {
+      dnsAddresses.push(ip);
+    } else {
+      skip.skippedDns++;
+    }
+  }
 
   const vpnConfig: vpnExtension.VpnConfig = {
     addresses: addresses,
     mtu: mtu,
-    dnsAddresses: dns.map((it) => stripIpv6Brackets(it.ip)),
+    dnsAddresses: dnsAddresses,
     routes: routes,
   }
 
@@ -226,7 +283,7 @@ export function makeVpnConfig(config: WGDeviceConfig): vpnExtension.VpnConfig {
     vpnConfig.blockedApplications = excludedApps;
   }
 
-  return vpnConfig;
+  return { vpnConfig: vpnConfig, skip: skip };
 }
 
 /**

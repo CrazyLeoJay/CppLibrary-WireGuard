@@ -26,9 +26,11 @@
  * - none 表示数据为空
  * - normal 常规异常，默认可使用
  * - want_no_get_args 表示在启动时，未从Want中获取到启动参数。
+ * - route_skip 非异常：VPN启动成功但配置降级（跳过无同族接口地址的路由段/
+ *   过滤非IP的DNS），message为提示文案，展示时不叠加"VPN连接异常"前缀。
  */
 export interface WGEventThrow {
-  type: 'none' | 'normal' | `want_no_get_args`
+  type: 'none' | 'normal' | 'want_no_get_args' | 'route_skip'
   message: string,
 }
 

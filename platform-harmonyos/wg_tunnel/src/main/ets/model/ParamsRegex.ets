@@ -155,3 +155,12 @@ export interface AddressTypeResult {
   verify: boolean
   message: string
 }
+
+/**
+ * 同步判定字符串是否为 IP 字面量（IPv4/IPv6，不含端口、域名）
+ * 用于 VPN 启动前过滤无法下发给系统的 DNS 条目（域名 DNS 会导致 create() 401 参数错误）
+ */
+export function isIpLiteral(host: string): boolean {
+  const type = detectAddressType(host);
+  return type === AddressType.IPV4 || type === AddressType.IPV6;
+}
