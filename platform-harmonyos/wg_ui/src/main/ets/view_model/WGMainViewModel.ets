@@ -257,6 +257,8 @@ export class MainItemData {
   name: string;
   @Trace open: boolean = false;
   @Trace toggleEnable: boolean = true;
+  /** 删除动效进行中：行内容淡出但占位保留，粒子播完后才从列表移除补位 */
+  @Trace deleting: boolean = false;
   data: WgConfigTable
   private isClick = false
 

@@ -379,13 +379,18 @@ export struct WGMainView {
   }
 
   /**
-   * 删除配置并播放粒子消散动效：
-   * 取被删行相对主页根Stack的坐标，在原位播放一次粒子爆发（约0.9s），
-   * 数据在粒子起飞后延迟120ms移除并伴随列表收拢动画；
+   * 删除配置并播放粒子消散动效（播完再补位）：
+   * 取被删行相对主页根Stack的坐标，在原位播放一次粒子爆发（约0.9s）；
+   * 期间被删行内容快速淡出但占位保留（后续行不动），粒子播完后（~950ms）
+   * 才从数据源移除并以收拢动画平滑补位；
    * 坐标取不到（页面瞬时重建等）时退化为直接删除。
    */
   private deleteWithFx(item: MainItemData): void {
+    if (item.deleting) {
+      return; // 动效进行中防重复触发
+    }
     const ui = this.getUIContext();
+    let fxPlayed = true;
     try {
       const row = ui.getComponentUtils().getRectangleById(`wg_cfg_row_${item.id}`);
       const root = ui.getComponentUtils().getRectangleById('wg_main_root');
@@ -396,8 +401,20 @@ export struct WGMainView {
         height: ui.px2vp(row.size.height),
       };
     } catch (e) {
+      fxPlayed = false;
       LLog.warn(TAG, `删除动效取行坐标失败，直接删除: ${e}`);
     }
+    const idx = this.vm.wgList.findIndex(it => it.id === item.id);
+    if (idx < 0) {
+      return;
+    }
+    if (!fxPlayed) {
+      ui.animateTo({ duration: 260, curve: Curve.EaseOut }, () => {
+        this.vm.deleteConfig(idx, item);
+      });
+      return;
+    }
+    // 粒子层 900ms 后移除
     if (this.deleteFxTimer != undefined) {
       clearTimeout(this.deleteFxTimer);
     }
@@ -405,13 +422,20 @@ export struct WGMainView {
       this.deleteFx = undefined;
       this.deleteFxTimer = undefined;
     }, 900);
-    const idx = this.vm.wgList.findIndex(it => it.id === item.id);
-    if (idx < 0) {
-      return;
-    }
-    ui.animateTo({ duration: 260, curve: Curve.EaseOut, delay: 120 }, () => {
-      this.vm.deleteConfig(idx, item);
+    // 被删行内容立即淡出（占位保留，后续行不动，粒子在原位播完）
+    ui.animateTo({ duration: 120, curve: Curve.EaseOut }, () => {
+      item.deleting = true;
     });
+    // 粒子播完后（~950ms，覆盖最长寿命900ms）再移除数据，收拢动画平滑补位
+    setTimeout(() => {
+      const cur = this.vm.wgList.findIndex(it => it.id === item.id);
+      if (cur < 0) {
+        return;
+      }
+      this.getUIContext().animateTo({ duration: 300, curve: Curve.EaseOut }, () => {
+        this.vm.deleteConfig(cur, item);
+      });
+    }, 950);
   }
 
   /** 状态条文案（nowTick驱动"收/发X前"响应式滚动） */
@@ -524,6 +548,7 @@ export struct WGMainView {
           ListItem() {
             MainItemView({ vm: this.vm, data: it.item, index: it.index })
               .id(`wg_cfg_row_${it.item.id}`)
+              .opacity(it.item.deleting ? 0 : 1)
               .onClick(() => {
                 WireGuardNav.navDescToWGConfigPreView(this.vm.nav, { id: it.item.id }, () => {
                   LLog.info(TAG, "onPop 从预览页返回，刷新列表")
