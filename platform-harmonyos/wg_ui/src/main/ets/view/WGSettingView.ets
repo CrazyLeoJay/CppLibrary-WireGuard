@@ -528,7 +528,7 @@ struct WGSettingView {
         }
         .width('100%')
         .onClick(() => {
-          this.vm.goReview(this.getUIContext());
+          this.vm.testCommentDialog(this.getUIContext());
         })
 
         // 模拟连接成功：不真实连VPN，连接计数+1并按门槛当场弹轻询问
@@ -611,7 +611,7 @@ struct WGSettingView {
         })
       }
 
-      // 好评常驻入口：手动路径不占自动引导配额，系统弹窗失败降级跳应用市场评论页
+      // 好评常驻入口：用户主动触发，直达应用市场评论页（不走弹窗配额/自动引导门槛）
       ListItem() {
         Row() {
           Text('去应用市场评价')

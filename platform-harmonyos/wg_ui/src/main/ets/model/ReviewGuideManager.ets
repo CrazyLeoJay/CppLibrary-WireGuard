@@ -35,6 +35,9 @@ const TAG = '好评引导';
  * - 0006 未登录华为账号 → 提示登录，不改完成标记；
  * - 0003 未安装应用市场客户端 → 日志静默（降级跳转同样依赖应用市场）；
  * - 其余（内部错误/服务异常/参数/上下文无效）→ 降级 App Linking 跳应用市场评论页。
+ *
+ * 手动入口（设置页「去应用市场评价」）为用户主动触发，不走上述弹窗链路
+ * （系统配额/登录态约束会把主动行为静默吞掉），直接跳应用市场评论页（openAppGalleryReview）。
  */
 class ReviewGuideManagerImpl {
   private appVersionName: string = '';
@@ -129,12 +132,36 @@ class ReviewGuideManagerImpl {
   }
 
   /**
+   * 手动入口直达应用市场评论页（设置页「去应用市场评价」）：
+   * 用户主动触发，不拉系统评论弹窗（其配额/登录态约束会把主动行为静默吞掉），
+   * 也不占自动引导配额，直接 App Linking 跳评论区，失败 toast 提示
+   */
+  async openAppGalleryReview(context: common.UIAbilityContext, uiContext: UIContext): Promise<void> {
+    await this.ensureBundleInfo();
+    if (this.appBundleName === '') {
+      uiContext.getPromptAction().showToast({ message: '获取应用信息失败，请稍后重试' });
+      return;
+    }
+    try {
+      await context.openLink(this.buildReviewLink(), { appLinkingOnly: false });
+      LLog.info(TAG, '已跳转应用市场评论页（手动入口）');
+    } catch (e) {
+      LLog.warn(TAG, { error: e as BusinessError, message: '跳转应用市场评论页失败' });
+      uiContext.getPromptAction().showToast({ message: '跳转应用市场失败，请确认已安装应用市场' });
+    }
+  }
+
+  /** 应用市场评论页 App Linking（id=包名，action=write-review 直达评论区） */
+  private buildReviewLink(): string {
+    return `https://appgallery.huawei.com/app/detail?id=${this.appBundleName}&action=write-review`;
+  }
+
+  /**
    * 应用内评论弹窗失败后的降级：App Linking 跳应用市场评论页
    */
   private async fallbackToAppGallery(context: common.UIAbilityContext): Promise<void> {
     try {
-      const link = `https://appgallery.huawei.com/app/detail?id=${this.appBundleName}&action=write-review`;
-      await context.openLink(link, { appLinkingOnly: false });
+      await context.openLink(this.buildReviewLink(), { appLinkingOnly: false });
       LLog.info(TAG, '已降级跳转应用市场评论页');
     } catch (e) {
       LLog.warn(TAG, { error: e as BusinessError, message: '跳转应用市场评论页失败' });

@@ -154,10 +154,22 @@ export default class WGSettingViewModel {
   }
 
   /**
-   * 去应用市场评价（关于区常驻入口，不走自动引导门槛）：
-   * 拉起系统应用内评论弹窗（真机+已登录华为账号），失败由管理器降级跳评论页
+   * 去应用市场评价（关于区常驻入口）：用户主动触发，不走系统评论弹窗
+   * 与自动引导门槛/配额，直接 App Linking 跳应用市场评论页
    */
   goReview(context: UIContext): void {
+    const abilityContext = context.getHostContext() as common.UIAbilityContext;
+    ReviewGuide.openAppGalleryReview(abilityContext, context)
+      .catch((e: BusinessError): void => {
+        LLog.error(TAG, { error: e, message: '跳转应用市场评论页失败' });
+      });
+  }
+
+  /**
+   * 调试：直接拉起系统应用内评论弹窗（「好评弹窗测试」卡片，仅真机+华为账号），
+   * 验证自动引导链路的弹窗与错误码分流
+   */
+  testCommentDialog(context: UIContext): void {
     const abilityContext = context.getHostContext() as common.UIAbilityContext;
     ReviewGuide.requestComment(abilityContext, context)
       .catch((e: BusinessError): void => {
