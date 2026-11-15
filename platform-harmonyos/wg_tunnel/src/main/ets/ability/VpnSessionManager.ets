@@ -47,6 +47,10 @@ export class VpnSessionManager {
   private currentConfigId?: number;
   private hasDomainEndpoint: boolean = false;
   private isReconnecting: boolean = false;
+  /** 重建（restart）全流程进行中：期间SOCKET_ERROR触发的重复重建直接忽略 */
+  private isRestarting: boolean = false;
+  /** 上次重建发起时刻：SOCKET_ERROR→重建冷却窗口，防断网/网络切换竞态下的拆建churn */
+  private lastRestartAt: number = 0;
   private netConnection?: connection.NetConnection;
   /** 网络监听注册时刻：register后系统会立即回调当前网络（netAvailable/propertiesChange基线回调），
    *  非真实网络变化——窗口期内拒绝触发重建/漫游，避免刚建好的隧道立刻被拆建 */
@@ -211,49 +215,76 @@ export class VpnSessionManager {
       LLog.warn(TAG, '无缓存配置，无法重启');
       return;
     }
-
-    // 停止旧连接
-    try {
-      await this.vpnConnection?.stopServer();
-    } catch (e) {
-      LLog.error(TAG, `停止旧VPN连接异常: ${JSON.stringify(e)}`);
-    }
-    this.vpnConnection = undefined;
-    this.currentConfig = undefined;
-    this.isReconnecting = false;
-
-    // 用缓存的配置重新启动。DNS解析可能因网络切换瞬断失败，先重试准备（此时
-    // 尚未广播失败，避免主进程回滚），准备耗尽才一次性上报；启动失败不终止VEA
-    const restartConfigId = this.currentConfigId;
-    const dbConf = this.currentDbConf;
-    let newConfig: WGDeviceConfig | undefined;
-    for (let attempt = 1; attempt <= 3; attempt++) {
-      try {
-        newConfig = await makeWGConf2VpnStartConfig(dbConf);
-        break;
-      } catch (e) {
-        LLog.warn(TAG, `重启配置准备第${attempt}次失败: ${JSON.stringify(e)}`);
-        if (attempt < 3) {
-          await new Promise<void>((resolve) => setTimeout(resolve, 2000));
-        }
-      }
-    }
-    if (newConfig == undefined) {
-      LLog.error(TAG, '重启配置准备重试耗尽');
-      VPNChangeHelperV2.startVpnThrow('重启失败：配置准备(含DNS解析)重试耗尽');
+    if (this.isStopping) {
+      LLog.warn(TAG, '关闭收尾中，拒绝重启');
       return;
     }
-    this.currentConfig = newConfig;
-    this.hasDomainEndpoint = this.checkHasDomainEndpoint(dbConf);
-    // reportFailure=false：后台自动恢复的单次启动失败不广播THROW（不拉掉用户开关），
-    // 主进程健康守护/看门狗会按周期继续重试；仅准备重试耗尽（持久性故障）时显式上报
-    const started = await this.startVpnInternal(restartConfigId, newConfig, false, false);
-    if (started) {
-      // 重连后握手维护由C层心跳线程接管；重新注册网络监听
-      LLog.info(TAG, this.hasDomainEndpoint ? "域名配置" : "非域名配置")
-      this.registerNetConnection();
-    } else {
-      LLog.warn(TAG, '重启配置启动失败，VEA保持存活等待恢复');
+    if (this.isRestarting) {
+      LLog.warn(TAG, '重建进行中，跳过重复重启');
+      return;
+    }
+    this.isRestarting = true;
+    this.lastRestartAt = Date.now();
+    const restartConfigId = this.currentConfigId;
+    try {
+      // 1. 先备后拆：配置准备（含DNS解析重试）完成前不拆现有系统VPN——
+      //    断网/网络切换瞬断期DNS失败时保持现状（旧实现先拆VPN再备配置，
+      //    准备失败即留下"系统VPN已关但开关/服务仍在跑"的死窗），
+      //    网络恢复事件(netAvailable)与健康守护轮询都会再触发重建
+      const dbConf = this.currentDbConf;
+      let newConfig: WGDeviceConfig | undefined;
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+          newConfig = await makeWGConf2VpnStartConfig(dbConf);
+          break;
+        } catch (e) {
+          LLog.warn(TAG, `重启配置准备第${attempt}次失败: ${JSON.stringify(e)}`);
+          if (attempt < 3) {
+            await new Promise<void>((resolve) => setTimeout(resolve, 2000));
+          }
+        }
+      }
+      if (newConfig == undefined) {
+        LLog.warn(TAG, '重启配置准备重试耗尽，保持现有隧道等待网络恢复/健康守护再试');
+        return;
+      }
+
+      // 2. 拆旧（准备成功后才拆，无隧道窗口压到最小）
+      try {
+        await this.vpnConnection?.stopServer();
+      } catch (e) {
+        LLog.error(TAG, `停止旧VPN连接异常: ${JSON.stringify(e)}`);
+      }
+      this.vpnConnection = undefined;
+      this.currentConfig = newConfig;
+      this.hasDomainEndpoint = this.checkHasDomainEndpoint(dbConf);
+      this.isReconnecting = false;
+
+      // 3. 建新：失败按退避本地重试（网络切换竞态窗口通常秒级），不再一次失败即
+      //    idle等主进程慢轮询兜底；重试期间关闭收尾或配置被切换则立即中止
+      const backoffMs: number[] = [5000, 10000, 15000, 30000];
+      for (let attempt = 0; attempt <= backoffMs.length; attempt++) {
+        if (this.isStopping || this.currentConfigId !== restartConfigId) {
+          LLog.info(TAG, '重建中止：关闭收尾或配置已切换');
+          return;
+        }
+        // reportFailure=false：后台自动恢复的单次启动失败不广播THROW（不拉掉用户开关），
+        // 主进程健康守护/看门狗兜底继续重试
+        const started = await this.startVpnInternal(restartConfigId, newConfig, false, false);
+        if (started) {
+          // 重连后握手维护由C层心跳线程接管；重新注册网络监听
+          LLog.info(TAG, this.hasDomainEndpoint ? "域名配置" : "非域名配置")
+          this.registerNetConnection();
+          return;
+        }
+        if (attempt < backoffMs.length) {
+          LLog.warn(TAG, `重建失败，${backoffMs[attempt] / 1000}s后退避重试（${attempt + 1}/${backoffMs.length}）`);
+          await new Promise<void>((resolve) => setTimeout(resolve, backoffMs[attempt]));
+        }
+      }
+      LLog.error(TAG, '重建退避重试耗尽，交由主进程健康守护继续恢复');
+    } finally {
+      this.isRestarting = false;
     }
   }
 
@@ -360,12 +391,25 @@ export class VpnSessionManager {
     LLog.info(TAG,
       `Peer 数据流(index:${msg.peerIndex}/${mtype}/Result:${msg.success}) ${direction} length:${msg.sc.length}`);
     if (msg.messageType === MessageType.SOCKET_ERROR) {
-      // C层维护职责：链路故障已由C层判定，本层立即重建隧道
-      LLog.warn(TAG, `收到Socket链路异常事件：${msg.msg}，立即重建隧道`);
+      // C层维护职责：链路故障已由C层判定，本层重建隧道（带门控防断网/竞态churn）
+      LLog.warn(TAG, `收到Socket链路异常事件：${msg.msg}，评估是否重建隧道`);
       WireGuard.event.publishVpnStreamLogs(msg);
-      if (!this.isReconnecting) {
-        this.restart();
+      if (this.isReconnecting || this.isRestarting) {
+        // 漫游/重建已在进行，本事件多为旧socket的余波，忽略
+        LLog.info(TAG, '漫游/重建进行中，忽略本次SOCKET_ERROR触发');
+        return;
       }
+      if (!connection.hasDefaultNetSync()) {
+        // 全部网络已断（如关WiFi且无流量）：拆了也建不起来，保持现状等netAvailable恢复
+        LLog.warn(TAG, '当前无默认网络，跳过重建，等待网络恢复');
+        return;
+      }
+      if (Date.now() - this.lastRestartAt < 15000) {
+        // 重建冷却窗口：网络切换竞态下SOCKET_ERROR可能连续到达，避免拆建churn
+        LLog.info(TAG, '重建冷却窗口内，跳过本次触发');
+        return;
+      }
+      this.restart();
       return;
     }
     WireGuard.event.publishVpnStreamLogs(msg);
@@ -478,7 +522,9 @@ export class VpnSessionManager {
         LLog.info(TAG, "旧VPN连接已停止");
 
         this.currentConfig = newConfig;
-        this.startVpnInternal(this.currentConfigId, newConfig);
+        // 与restart同语义（不终止VEA/不广播THROW）：网络切换竞态期的单次失败
+        // 不应杀掉VEA进程或拉掉用户开关（旧实现用默认参数，失败即自毁+THROW）
+        this.startVpnInternal(this.currentConfigId, newConfig, false, false);
       } catch (e) {
         LLog.error(TAG, `网络变化重连异常: ${JSON.stringify(e)}`);
       } finally {
