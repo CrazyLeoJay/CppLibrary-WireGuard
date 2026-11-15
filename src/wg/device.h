@@ -163,6 +163,18 @@ namespace WireGuard {
         bool updatePeerEndpoint(const PublicKey &publicKey, const Endpoint &endpoint);
 
         /**
+         * 立即向指定Peer强制发起握手（端点热切换/网络漫游后主动验证连通）
+         *
+         * force=true绕过重试退避立即发送握手发起包；须在新fd的protect完成后由
+         * 宿主调用（否则包可能经VPN路由回环）。握手响应到达即证明新端点/新
+         * 网络链路可用（响应经流日志上报宿主确认连接）。
+         *
+         * @param publicKey Peer公钥
+         * @return 是否找到Peer并成功发出（发送异常如创建过频返回false，心跳线程稍后自然重试）
+         */
+        bool handshakePeer(const PublicKey &publicKey);
+
+        /**
          * 发送数据包到所有已建立连接的Peer
          * @param data 数据指针
          * @param len 数据长度
