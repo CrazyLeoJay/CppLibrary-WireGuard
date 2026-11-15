@@ -109,7 +109,9 @@ export const DEFAULT_KEEP_ALIVE_PARAMS: KeepAliveParams = {
   loop: { maxWaitMs: 60 * 1000, minGapMs: 3 * 1000 },
   freshness: {
     staleMs: 90 * 1000,
-    replyTimeoutMs: 5 * 1000,
+    // 回复超时须容忍VEA主线程被DNS解析阻塞的时长（网络切换期系统DNS走已死隧道，
+    // getAddressesByName可阻塞5-10s+，5s超时会把"忙"误判成"冻结"进而误杀健康VEA）
+    replyTimeoutMs: 15 * 1000,
     probeSuppressMs: 5 * 60 * 1000,
   },
   tunnel: {
@@ -581,6 +583,8 @@ export class VpnKeepAliveManager {
   // ==================== 其他状态 ====================
   /** 强重启VEA进行中标志：期间VEA会短暂广播STOP_VPN，需保护开关意图与保活不被误停 */
   private isForceRestarting: boolean = false;
+  /** 最近一次收到START_VPN（建链成功）时刻：冻结误杀防护——新生命30s内不击杀 */
+  private lastStartVpnAt: number = 0;
   /** 网络开启/关闭/变化监听（刷新网络残留诊断全局状态） */
   private netStateConnection?: connection.NetConnection;
 
@@ -758,7 +762,14 @@ export class VpnKeepAliveManager {
       `控制面检查: ${Math.floor((now - this.freshness.lastNotifyTime) / 1000)}s未收到任何VEA通知，查询消歧`);
     const reply = await this.queryVeaStatusWithReply();
     if (reply == null) {
-      // 超时无回复：VEA运行中但不应答=冻结（未运行会本地自答回复QUERY_NO_RUNNING）
+      // 超时无回复：VEA运行中但不应答=疑似冻结（未运行会本地自答回复QUERY_NO_RUNNING）。
+      // 误杀防护：刚建链30s内不杀——网络切换期VEA主线程常被DNS重解析阻塞数秒，
+      // 查询恰好落在阻塞窗口会把"忙"误判成"冻结"，杀掉健康VEA形成拆了又建循环
+      if (Date.now() - this.lastStartVpnAt < 30 * 1000) {
+        LLog.warn(TAG, '控制面失联消歧: 查询超时但建链30s内（疑似DNS阻塞），本轮按忙跳过');
+        this.freshness.lastAliveConfirmTime = Date.now();
+        return o;
+      }
       LLog.warn(TAG, '控制面失联消歧: 状态查询超时无回复，判定VEA冻结，需重启进程');
       o.needRestartProcess = true;
     } else if (reply.tag === VpnEventTag.QUERY_NO_RUNNING) {
@@ -1098,6 +1109,8 @@ export class VpnKeepAliveManager {
 
       // ===== 运行状态条同步（主页固定单行窗体，按广播事实驱动阶段推进） =====
       if (tag === VpnEventTag.START_VPN) {
+        // 记录最近一次建链成功时刻：误杀防护用（新生命30s内不做冻结击杀）
+        this.lastStartVpnAt = Date.now();
         // 新会话开启（含热切换到新配置）：重置连接确认与心跳，等待流日志证明链路可用
         vpnRunStatusState.running = true;
         vpnRunStatusState.runningConfigId =

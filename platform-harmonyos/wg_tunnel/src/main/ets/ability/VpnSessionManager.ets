@@ -92,6 +92,7 @@ export class VpnSessionManager {
 
   /** 销毁：注销网络监听并停掉残留连接（onDestroy路径，尽力而为） */
   async shutdown(): Promise<void> {
+    this.clearNetworkDebounce();
     this.unregisterNetConnection();
     if (this.vpnConnection != undefined) {
       try {
@@ -127,6 +128,9 @@ export class VpnSessionManager {
   async stop(): Promise<void> {
     LLog.info(TAG, '停止VPN服务(shutdown路径)');
     this.isStopping = true; // 关闭收尾开始：期间的建连/重连请求一律拒绝
+
+    // 0. 清掉待处理的网络变化去抖（会话终止，不再需要）
+    this.clearNetworkDebounce();
 
     // 1. 注销本层网络监听
     this.unregisterNetConnection();
@@ -434,12 +438,18 @@ export class VpnSessionManager {
       this.lastRestartAt = Date.now();
       if (this.linkFailCount < LINK_FAIL_ROAM_LIMIT) {
         LLog.info(TAG, `链路异常第${this.linkFailCount}次，优先轻量漫游（不拆VPN）`);
+        // isReconnecting 守卫：与 onNetworkChanged 触发的漫游互斥（并发双swap
+        // 会与C层读线程自愈互踩），完成后释放
+        this.isReconnecting = true;
         this.swapSocketForRoam()
           .catch((e: BusinessError): void => {
             // vpnConnection为空等场景无轻量漫游可言，直接整体重建
             LLog.warn(TAG, { error: e, message: '轻量漫游失败，转整体重建' });
             this.linkFailCount = LINK_FAIL_ROAM_LIMIT;
             this.restart();
+          })
+          .finally((): void => {
+            this.isReconnecting = false;
           });
       } else {
         LLog.warn(TAG, `链路异常连续${this.linkFailCount}次（期间无成功入站），升级整体重建`);
@@ -518,6 +528,14 @@ export class VpnSessionManager {
     }, 1000);
   }
 
+  /** 清掉待处理的网络变化去抖（仅会话终止路径调用：stop/shutdown） */
+  private clearNetworkDebounce(): void {
+    if (this.netChangeDebounceTimer != undefined) {
+      clearTimeout(this.netChangeDebounceTimer);
+      this.netChangeDebounceTimer = undefined;
+    }
+  }
+
   private getNetTypeDescription(data: connection.NetCapabilityInfo): string {
     const bearers = data.netCap.bearerTypes;
     if (bearers.includes(connection.NetBearType.BEARER_CELLULAR)) {
@@ -533,10 +551,9 @@ export class VpnSessionManager {
   }
 
   private unregisterNetConnection(): void {
-    if (this.netChangeDebounceTimer != undefined) {
-      clearTimeout(this.netChangeDebounceTimer);
-      this.netChangeDebounceTimer = undefined;
-    }
+    // 注意：不清 netChangeDebounceTimer——registerNetConnection 会防御性调用本方法，
+    // restart 成功后的 re-register 若清掉 pending 去抖会吞掉退避期间的网络变化，
+    // 导致新隧道停留在旧端点。定时器仅在 stop/shutdown（会话终止）时显式清理。
     if (this.netConnection) {
       try {
         this.netConnection.unregister(() => {
@@ -556,7 +573,8 @@ export class VpnSessionManager {
       LLog.info(TAG, '网络监听注册基线回调，非真实网络变化，跳过重建');
       return;
     }
-    if (this.isStopping || this.isReconnecting || !this.currentDbConf || this.currentConfigId == undefined) {
+    if (this.isStopping || this.isRestarting || this.isReconnecting || !this.currentDbConf
+      || this.currentConfigId == undefined) {
       return;
     }
 
@@ -630,13 +648,16 @@ export class VpnSessionManager {
     if (this.vpnConnection == undefined) {
       throw new Error('vpnConnection为空，无法轻量漫游');
     }
+    // 漫游也占用恢复冷却：与SOCKET_ERROR触发的恢复动作统一节流，
+    // 防止两路触发源交替执行形成churn
+    this.lastRestartAt = Date.now();
     LLog.info(TAG, "网络切换：轻量重建socket漫游");
     // VpnConnHelper.swapSocket内部会等待新fd的protect完成后才返回，
     // 不存在"新fd未保护先发包"的路由回环窗口
     await this.vpnConnection.swapSocket();
-    // 漫游完成即向全部Peer强制握手：响应到达=新网络链路连通实锤（并使
-    // 链路异常分级计数即时清零），不等25s心跳才恢复已连接状态
-    await this.vpnConnection.handshakeAll();
+    // 漫游后不强制握手（端点未变）：WireGuard靠既有会话/心跳自然漫游，
+    // 强制握手会废掉仍有效的会话（C层已改为发送成功才降级，但网络未收敛时
+    // 发起也是徒劳包）；端点真正变化的热切换才在updatePeerEndpoint里握手
   }
 
   private checkEndpointChanged(oldConfig: WGDeviceConfig, newConfig: WGDeviceConfig): boolean {
