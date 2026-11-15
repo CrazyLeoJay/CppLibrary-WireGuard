@@ -18,7 +18,7 @@ import { WireGuard } from 'wg_tunnel/src/main/ets/model/WGHelper';
 import { LLog } from 'wg_tunnel/src/main/ets/tools/LLog';
 import { ClipboardParser } from 'wg_tunnel/src/main/ets/model/ClipboardParser';
 import { pasteboard } from '@kit.BasicServicesKit';
-import { abilityAccessCtrl, Permissions } from '@kit.AbilityKit';
+import { requestClipboardReadPermission } from '../model/ClipboardPermission';
 import PeerEditConfig from 'wg_tunnel/src/main/ets/model/entity/PeerEditConfig';
 import ClientEditConfig from 'wg_tunnel/src/main/ets/model/entity/ClientEditConfig';
 import Tools from 'wg_tunnel/src/main/ets/tools/tools';
@@ -214,35 +214,11 @@ export default class WGNewConfigViewModel {
   }
 
   /**
-   * 请求剪贴板读取权限
+   * 请求剪贴板读取权限（收口共享助手 ClipboardPermission，主页"从剪贴板读取"同源）
    * @returns true 如果权限已授予，false 如果权限被拒绝
    */
   private async requestClipboardPermission(context: Context): Promise<boolean> {
-    const atManager = abilityAccessCtrl.createAtManager();
-    try {
-      const grantStatus = await atManager.checkAccessToken(
-        context.applicationInfo.accessTokenId,
-        'ohos.permission.READ_PASTEBOARD' as Permissions
-      );
-      if (grantStatus === abilityAccessCtrl.GrantStatus.PERMISSION_GRANTED) {
-        return true;
-      }
-    } catch (e) {
-      LLog.warn(TAG, `checkAccessToken error: ${JSON.stringify(e)}`);
-    }
-    // 权限未授予，发起运行时请求
-    try {
-      const result = await atManager.requestPermissionsFromUser(context, ['ohos.permission.READ_PASTEBOARD'] as Permissions[]);
-      if (result.authResults.length > 0 && result.authResults[0] === 0) {
-        LLog.info(TAG, 'requestClipboardPermission: granted');
-        return true;
-      }
-      LLog.warn(TAG, 'requestClipboardPermission: denied');
-      return false;
-    } catch (e) {
-      LLog.warn(TAG, `requestPermissionsFromUser error: ${JSON.stringify(e)}`);
-      return false;
-    }
+    return requestClipboardReadPermission(context);
   }
 
   /**

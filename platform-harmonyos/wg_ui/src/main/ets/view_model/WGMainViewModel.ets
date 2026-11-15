@@ -24,6 +24,7 @@ import { SortColumnName, WGConf, WGDBConf, MessageType, StreamLogMessage } from 
 import { vpnToggleService, vpnToggleState } from './VpnToggleService';
 import { picker } from '@kit.CoreFileKit';
 import pasteboard from '@ohos.pasteboard';
+import { requestClipboardReadPermission } from '../model/ClipboardPermission';
 import { common } from '@kit.AbilityKit';
 import WGAppException from 'wg_tunnel/src/main/ets/error/WGAppException';
 import { AppErrorCode } from 'wg_tunnel/src/main/ets/error/AppErrorCode';
@@ -44,6 +45,8 @@ export interface ClipboardConfResult {
   conf?: WGConf;
   looksLikeConf: boolean;
   error?: string;
+  /** 剪贴板读取权限被拒（仅 uiContext 路径申请权限被拒时置位） */
+  noPermission?: boolean;
 }
 
 /**
@@ -142,10 +145,23 @@ export default class WGMainViewModel {
    * "是配置但缺参"与"根本不是配置"。这里先用段头判定 looksLikeConf，
    * 是配置时把 C 层详细校验信息透出给调用方展示。
    *
-   * @returns 解析结果三态（见 ClipboardConfResult），不抛出
+   * 权限：READ_PASTEBOARD 为 user_grant，未授权直接读会失败——
+   * 传 uiContext（用户主动点击路径）时先弹一次系统授权再读；
+   * 不传（菜单标签探测路径）不弹窗打扰，读不到按未识别处理。
+   *
+   * @param uiContext 点击路径传入用于申请剪贴板权限；探测路径省略
+   * @returns 解析结果（见 ClipboardConfResult），不抛出
    */
-  async readWGConfFromClipboard(): Promise<ClipboardConfResult> {
+  async readWGConfFromClipboard(uiContext?: UIContext): Promise<ClipboardConfResult> {
     const result: ClipboardConfResult = { looksLikeConf: false };
+    if (uiContext !== undefined) {
+      const context = uiContext.getHostContext() as common.UIAbilityContext;
+      const granted = await requestClipboardReadPermission(context);
+      if (!granted) {
+        result.noPermission = true;
+        return result;
+      }
+    }
     let text: string | undefined;
     try {
       const board = pasteboard.getSystemPasteboard();

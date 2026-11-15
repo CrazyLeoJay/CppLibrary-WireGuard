@@ -338,15 +338,17 @@ export struct WGMainView {
       {
         value: this.clipboardHasConf ? "从剪贴板读取（已识别到配置）" : "从剪贴板读取（可复制配置添加）",
         action: () => {
-          // 以点击时刻的剪贴板为准（标签可能滞后）：识别成功走与扫码相同的确认弹窗链路
-          this.vm.readWGConfFromClipboard()
+          // 以点击时刻的剪贴板为准（标签可能滞后）：传uiContext先申请剪贴板权限（弹一次系统授权）
+          this.vm.readWGConfFromClipboard(this.getUIContext())
             .then((r) => {
               let message: string | undefined;
               if (r.conf !== undefined) {
                 this.newConfigDialog(r.conf);
                 return;
               }
-              if (r.looksLikeConf) {
+              if (r.noPermission === true) {
+                message = '未获得剪贴板读取权限，无法识别配置';
+              } else if (r.looksLikeConf) {
                 // 格式对得上但参数短缺/非法：透出 C 层 validateConf 的详细原因
                 message = `配置校验未通过：${r.error ?? '未知原因'}`;
               } else {
