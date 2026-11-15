@@ -19,7 +19,7 @@ import { WGDBConf, WGDeviceConfig } from './entity/WGConfigEntity';
 import { vpnExtension } from '@kit.NetworkKit';
 import { LLog } from '../tools/LLog';
 import WGAppException from '../error/WGAppException';
-import { IPAddressArea, PeerConfig, StreamLogMessage, AppFilterMode } from './entity/napi_entity';
+import { IPAddressArea, PeerConfig, StreamLogMessage, AppFilterMode, Endpoint } from './entity/napi_entity';
 import { resolveAppFilterMode } from './entity/AppFilterMode';
 import { RouteSkipSummary, buildRouteSkipWarning } from './RouteSkipPolicy';
 import { isIpLiteral } from './ParamsRegex';
@@ -89,6 +89,29 @@ export class VpnConnHelper {
     }
     LLog.info(TAG, `swapSocket完成，新fd=${fd}`)
     return fd
+  }
+
+  /**
+   * 运行时热更新Peer端点（域名端点网络切换重解析后的无缝切换）：
+   * C层更新peer发送目标+重建socket fd（fd变更回调内已发起protect），
+   * 等待protect完成后返回——会话/密钥/TUN/系统VPN全保留，不拆隧道。
+   *
+   * @param peerIndex 构建配置中的Peer序号
+   * @param endpoint 新端点
+   * @returns 新的socket fd
+   * @throws WGAppException 端点更新失败（peerIndex越界/Peer未找到），调用方可转整体重建兜底
+   */
+  async updatePeerEndpoint(peerIndex: number, endpoint: Endpoint): Promise<number> {
+    const newFd = await this.client.updatePeerEndpoint(peerIndex, endpoint)
+    if (newFd < 0) {
+      throw new WGAppException(`端点热更新异常：${newFd}`)
+    }
+    if (this.latestProtectTask != undefined) {
+      await this.latestProtectTask
+      this.latestProtectTask = undefined
+    }
+    LLog.info(TAG, `updatePeerEndpoint完成 peer=${peerIndex} -> ${endpoint.address.ip}:${endpoint.port}，新fd=${newFd}`)
+    return newFd
   }
 
   /**

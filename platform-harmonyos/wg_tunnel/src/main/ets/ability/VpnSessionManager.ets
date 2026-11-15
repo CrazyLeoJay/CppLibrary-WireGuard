@@ -501,30 +501,45 @@ export class VpnSessionManager {
       return;
     }
 
-    // 域名端点：网络变化后需重新解析DNS，走整体重建
+    // 域名端点：网络变化后重解析DNS，热切换端点（不拆系统VPN）
     if (this.hasDomainEndpoint) {
       this.isReconnecting = true;
-      LLog.info(TAG, "网络环境变化，开始重新解析域名并重连VPN");
+      LLog.info(TAG, "网络环境变化，开始重新解析域名");
 
       try {
         const newConfig = await makeWGConf2VpnStartConfig(this.currentDbConf);
 
         const endpointChanged = this.checkEndpointChanged(this.currentConfig!, newConfig);
         if (!endpointChanged) {
-          LLog.info(TAG, "域名解析结果未变化，无需重连");
-          this.isReconnecting = false;
+          // 解析结果未变：端点无需动，但底层网络可能已切换，走轻量换fd漫游
+          LLog.info(TAG, "域名解析结果未变化，仅轻量漫游socket");
+          try {
+            await this.swapSocketForRoam();
+          } catch (e2) {
+            LLog.warn(TAG, `轻量漫游失败，转整体重建: ${JSON.stringify(e2)}`);
+            await this.restart(this.currentConfigId);
+          }
           return;
         }
 
-        LLog.info(TAG, "域名解析结果已变化，重新连接VPN");
-
-        await this.vpnConnection?.stopServer();
-        LLog.info(TAG, "旧VPN连接已停止");
-
-        this.currentConfig = newConfig;
-        // 与restart同语义（不终止VEA/不广播THROW）：网络切换竞态期的单次失败
-        // 不应杀掉VEA进程或拉掉用户开关（旧实现用默认参数，失败即自毁+THROW）
-        this.startVpnInternal(this.currentConfigId, newConfig, false, false);
+        // 解析结果已变化：热切换——逐peer更新端点+换fd（C层会话/密钥保留，
+        // TUN/路由/系统VPN不动，用户无感）；热切失败才退整体重建兜底
+        LLog.info(TAG, "域名解析结果已变化，热切换Peer端点");
+        if (this.vpnConnection == undefined) {
+          LLog.warn(TAG, 'vpnConnection为空，转整体重建');
+          await this.restart(this.currentConfigId);
+          return;
+        }
+        try {
+          for (let i = 0; i < newConfig.peers.length; i++) {
+            await this.vpnConnection.updatePeerEndpoint(i, newConfig.peers[i].endpoint);
+          }
+          this.currentConfig = newConfig;
+          LLog.info(TAG, 'Peer端点热切换完成，VPN未中断');
+        } catch (e2) {
+          LLog.warn(TAG, `端点热切换失败，退整体重建: ${JSON.stringify(e2)}`);
+          await this.restart(this.currentConfigId);
+        }
       } catch (e) {
         LLog.error(TAG, `网络变化重连异常: ${JSON.stringify(e)}`);
       } finally {

@@ -189,6 +189,7 @@ napi_value Init(napi_env env, napi_value exports) {
         {"start", nullptr, Start, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"setStreamLogListener", nullptr, setStreamLogListener, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"resetSocket", nullptr, ResetSocket, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"updatePeerEndpoint", nullptr, UpdatePeerEndpoint, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"close", nullptr, Close, nullptr, nullptr, nullptr, napi_default, nullptr},
     };
 
@@ -506,6 +507,56 @@ napi_value ResetSocket(napi_env env, napi_callback_info info) {
         return result;
     } catch (const std::exception &e) {
         std::string error("resetSocket 异常: ");
+        error += e.what();
+        LOG_ERROR("%{public}s", error.data());
+        napi_throw_error(env, TAG.data(), error.data());
+        return nullptr;
+    }
+}
+
+napi_value UpdatePeerEndpoint(napi_env env, napi_callback_info info) {
+    napi_value jsThis;
+    size_t argc = 2;
+    napi_value args[argc];
+    napi_get_cb_info(env, info, &argc, args, &jsThis, nullptr);
+    LOG_DEBUG("NAPI UpdatePeerEndpoint");
+    DevicePeerHelper *deviceHelper = nullptr;
+    auto state = napi_unwrap(env, jsThis, reinterpret_cast<void **>(&deviceHelper));
+    if (state != napi_ok || deviceHelper == nullptr) {
+        napi_throw_error(env, TAG.data(), "对象获取失败");
+        return nullptr;
+    }
+    try {
+        if (!deviceHelper->configPtr || !deviceHelper->device) {
+            throw WireGuard::WGException("Device 尚未构造，请先使用 new WireGuardDevice(config) 创建设备");
+        }
+
+        // 参数1：peerIndex（构建配置中的Peer顺序，公钥经configPtr映射到设备Peer表）
+        int32_t peerIndex = -1;
+        if (napi_get_value_int32(env, args[0], &peerIndex) != napi_ok || peerIndex < 0) {
+            throw WireGuard::WGException("updatePeerEndpoint 参数peerIndex必须是非负数字");
+        }
+        const auto &peers = deviceHelper->configPtr->peers;
+        if (static_cast<size_t>(peerIndex) >= peers.size()) {
+            throw WireGuard::WGException("updatePeerEndpoint peerIndex越界");
+        }
+
+        // 参数2：endpoint {address:{ip,isIpv4}, port}
+        WireGuard::Endpoint endpoint{};
+        GetEndpoint(env, args[1], endpoint);
+
+        // 端点热更新（会话/密钥/TUN不动）+ 重建socket漫游到新网络（fd变更回调通知宿主protect）
+        if (!deviceHelper->device->updatePeerEndpoint(
+            peers[static_cast<size_t>(peerIndex)].public_key, endpoint)) {
+            throw WireGuard::WGException("updatePeerEndpoint 未找到对应Peer");
+        }
+        const int newFd = deviceHelper->device->swapSocket();
+        LOG_INFO("updatePeerEndpoint 端点热切换完成，swapSocket 新fd=%{public}d", newFd);
+        napi_value result;
+        napi_create_int64(env, newFd, &result);
+        return result;
+    } catch (const std::exception &e) {
+        std::string error("updatePeerEndpoint 异常: ");
         error += e.what();
         LOG_ERROR("%{public}s", error.data());
         napi_throw_error(env, TAG.data(), error.data());

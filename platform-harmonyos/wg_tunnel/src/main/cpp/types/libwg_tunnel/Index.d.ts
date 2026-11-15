@@ -14,7 +14,7 @@
  * limitations under the License.
  *
  */
-import { DeviceRegisterConfig, KeyPair, StreamLogMessage, WGConf } from '../../../ets/model/entity/napi_entity';
+import { DeviceRegisterConfig, KeyPair, StreamLogMessage, WGConf, Endpoint } from '../../../ets/model/entity/napi_entity';
 
 export const makeKeyPair: () => Promise<KeyPair>;
 
@@ -108,6 +108,16 @@ export class WireGuardDevice {
    */
   // @ts-ignore
   async resetSocket(): Promise<number>;
+
+  /**
+   * 运行时热更新指定Peer端点（域名端点网络切换重解析后调用）：
+   * 端点更新+重建socket漫游一步完成（会话/密钥/TUN全保留），系统VPN不拆。
+   * @param peerIndex 构建配置中的Peer序号
+   * @param endpoint 新端点（address:{ip,isIpv4}, port）
+   * @returns 新的socket fd（宿主经fd变更回调重新protect）
+   */
+  // @ts-ignore
+  async updatePeerEndpoint(peerIndex: number, endpoint: Endpoint): Promise<number>;
 
   // @ts-ignore
   async close(): Promise<void>;
