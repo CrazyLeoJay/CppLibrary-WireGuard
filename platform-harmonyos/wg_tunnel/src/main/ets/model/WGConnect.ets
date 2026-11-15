@@ -102,14 +102,16 @@ export class VpnConnHelper {
    * @throws WGAppException 端点更新失败（peerIndex越界/Peer未找到），调用方可转整体重建兜底
    */
   async updatePeerEndpoint(peerIndex: number, endpoint: Endpoint): Promise<number> {
+    // 先更新本地运行时配置的端点（其中记录的是DNS解析后的IP而非域名），
+    // 再进native——native内部swapSocket会触发fd变更回调等异步副作用，
+    // await期间并发读取本地配置也能拿到一致状态；native失败时调用方
+    // 走restart从dbConf重新解析重建，无残留不一致
+    if (peerIndex >= 0 && peerIndex < this.config.peers.length) {
+      this.config.peers[peerIndex].endpoint = endpoint;
+    }
     const newFd = await this.client.updatePeerEndpoint(peerIndex, endpoint)
     if (newFd < 0) {
       throw new WGAppException(`端点热更新异常：${newFd}`)
-    }
-    // 同步本地运行时配置的端点（其中记录的是DNS解析后的IP而非域名），
-    // 热更后保持一致，避免后续读取到陈旧端点
-    if (peerIndex >= 0 && peerIndex < this.config.peers.length) {
-      this.config.peers[peerIndex].endpoint = endpoint;
     }
     if (this.latestProtectTask != undefined) {
       await this.latestProtectTask
