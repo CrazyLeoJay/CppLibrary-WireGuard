@@ -630,10 +630,13 @@ export class VpnSessionManager {
     if (this.vpnConnection == undefined) {
       throw new Error('vpnConnection为空，无法轻量漫游');
     }
-    LLog.info(TAG, '网络切换：轻量重建socket漫游');
+    LLog.info(TAG, "网络切换：轻量重建socket漫游");
     // VpnConnHelper.swapSocket内部会等待新fd的protect完成后才返回，
     // 不存在"新fd未保护先发包"的路由回环窗口
     await this.vpnConnection.swapSocket();
+    // 漫游完成即向全部Peer强制握手：响应到达=新网络链路连通实锤（并使
+    // 链路异常分级计数即时清零），不等25s心跳才恢复已连接状态
+    await this.vpnConnection.handshakeAll();
   }
 
   private checkEndpointChanged(oldConfig: WGDeviceConfig, newConfig: WGDeviceConfig): boolean {

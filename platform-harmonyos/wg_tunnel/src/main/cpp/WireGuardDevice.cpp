@@ -190,6 +190,7 @@ napi_value Init(napi_env env, napi_value exports) {
         {"setStreamLogListener", nullptr, setStreamLogListener, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"resetSocket", nullptr, ResetSocket, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"updatePeerEndpoint", nullptr, UpdatePeerEndpoint, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"handshakePeer", nullptr, HandshakePeer, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"close", nullptr, Close, nullptr, nullptr, nullptr, napi_default, nullptr},
     };
 
@@ -557,6 +558,49 @@ napi_value UpdatePeerEndpoint(napi_env env, napi_callback_info info) {
         return result;
     } catch (const std::exception &e) {
         std::string error("updatePeerEndpoint 异常: ");
+        error += e.what();
+        LOG_ERROR("%{public}s", error.data());
+        napi_throw_error(env, TAG.data(), error.data());
+        return nullptr;
+    }
+}
+
+napi_value HandshakePeer(napi_env env, napi_callback_info info) {
+    napi_value jsThis;
+    size_t argc = 1;
+    napi_value args[argc];
+    napi_get_cb_info(env, info, &argc, args, &jsThis, nullptr);
+    LOG_DEBUG("NAPI HandshakePeer");
+    DevicePeerHelper *deviceHelper = nullptr;
+    auto state = napi_unwrap(env, jsThis, reinterpret_cast<void **>(&deviceHelper));
+    if (state != napi_ok || deviceHelper == nullptr) {
+        napi_throw_error(env, TAG.data(), "对象获取失败");
+        return nullptr;
+    }
+    try {
+        if (!deviceHelper->configPtr || !deviceHelper->device) {
+            throw WireGuard::WGException("Device 尚未构造，请先使用 new WireGuardDevice(config) 创建设备");
+        }
+
+        // 参数：peerIndex（构建配置中的Peer顺序，公钥经configPtr映射到设备Peer表）
+        int32_t peerIndex = -1;
+        if (napi_get_value_int32(env, args[0], &peerIndex) != napi_ok || peerIndex < 0) {
+            throw WireGuard::WGException("handshakePeer 参数peerIndex必须是非负数字");
+        }
+        const auto &peers = deviceHelper->configPtr->peers;
+        if (static_cast<size_t>(peerIndex) >= peers.size()) {
+            throw WireGuard::WGException("handshakePeer peerIndex越界");
+        }
+
+        // 立即强制握手（须在fd protect完成后调用）；false=发送失败，心跳线程稍后自然重试
+        const bool sent = deviceHelper->device->handshakePeer(
+            peers[static_cast<size_t>(peerIndex)].public_key);
+        LOG_INFO("handshakePeer peer=%{public}d 发起%{public}s", peerIndex, sent ? "成功" : "失败(待心跳重试)");
+        napi_value result;
+        napi_get_boolean(env, sent, &result);
+        return result;
+    } catch (const std::exception &e) {
+        std::string error("handshakePeer 异常: ");
         error += e.what();
         LOG_ERROR("%{public}s", error.data());
         napi_throw_error(env, TAG.data(), error.data());

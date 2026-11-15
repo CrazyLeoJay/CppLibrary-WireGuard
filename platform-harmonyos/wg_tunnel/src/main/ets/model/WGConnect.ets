@@ -117,8 +117,29 @@ export class VpnConnHelper {
       await this.latestProtectTask
       this.latestProtectTask = undefined
     }
+    // protect完成后立即强制握手：响应到达=新端点链路连通实锤（不等25s心跳），
+    // 状态条经握手响应流日志回到"已连接"即是验证通过的证据
+    await this.handshakePeer(peerIndex)
     LLog.info(TAG, `updatePeerEndpoint完成 peer=${peerIndex} -> ${endpoint.address.ip}:${endpoint.port}，新fd=${newFd}`)
     return newFd
+  }
+
+  /**
+   * 立即向指定Peer强制发起握手（端点热切换/漫游后验证连通）
+   * 发送失败（如创建过频）不打断流程：心跳线程按既有节奏自然重试
+   */
+  async handshakePeer(peerIndex: number): Promise<void> {
+    const sent = await this.client.handshakePeer(peerIndex)
+    if (!sent) {
+      LLog.warn(TAG, `handshakePeer peer=${peerIndex} 发起失败，待心跳自然重试`)
+    }
+  }
+
+  /** 向全部Peer发起强制握手（网络漫游后整体连通验证） */
+  async handshakeAll(): Promise<void> {
+    for (let i = 0; i < this.config.peers.length; i++) {
+      await this.handshakePeer(i)
+    }
   }
 
   /**

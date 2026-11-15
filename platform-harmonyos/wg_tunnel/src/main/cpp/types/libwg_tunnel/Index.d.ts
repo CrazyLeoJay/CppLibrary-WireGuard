@@ -119,6 +119,15 @@ export class WireGuardDevice {
   // @ts-ignore
   async updatePeerEndpoint(peerIndex: number, endpoint: Endpoint): Promise<number>;
 
+  /**
+   * 立即向指定Peer强制发起握手（端点热切换/网络漫游后主动验证连通）。
+   * 须在新fd protect完成后调用；握手响应到达即证明新链路可用。
+   * @param peerIndex 构建配置中的Peer序号
+   * @returns 是否成功发出（false=发送失败，心跳线程稍后自然重试）
+   */
+  // @ts-ignore
+  async handshakePeer(peerIndex: number): Promise<boolean>;
+
   // @ts-ignore
   async close(): Promise<void>;
 }
