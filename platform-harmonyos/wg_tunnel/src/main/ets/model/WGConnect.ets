@@ -106,6 +106,11 @@ export class VpnConnHelper {
     if (newFd < 0) {
       throw new WGAppException(`端点热更新异常：${newFd}`)
     }
+    // 同步本地运行时配置的端点（其中记录的是DNS解析后的IP而非域名），
+    // 热更后保持一致，避免后续读取到陈旧端点
+    if (peerIndex >= 0 && peerIndex < this.config.peers.length) {
+      this.config.peers[peerIndex].endpoint = endpoint;
+    }
     if (this.latestProtectTask != undefined) {
       await this.latestProtectTask
       this.latestProtectTask = undefined
