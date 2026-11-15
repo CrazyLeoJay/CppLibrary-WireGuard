@@ -296,7 +296,7 @@ struct InterfaceCardView {
           // 连接期这些IPv6段将被降级跳过（IPv6流量不走VPN），在编辑页局域网IP中补配即可
           if (isIpv6RouteUnmatched(Tools.getIpAreas(this.data.conf.inter),
             this.data.conf.peers.map((p: WGConfPeer) => p.allowedIPs))) {
-            Text('路由段含IPv6，但局域网IP未配置IPv6地址：连接时将跳过IPv6段（IPv6流量不走VPN）')
+            Text($r('app.string.ipv6_route_unmatched_warning'))
               .width('100%')
               .fontColor($r('app.color.wg_status_error'))
               .fontSize('12fp')

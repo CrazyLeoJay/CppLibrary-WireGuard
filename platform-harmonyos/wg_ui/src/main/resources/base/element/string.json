@@ -25,6 +25,10 @@
       "value": "默认0.0.0.0/0,表示拦截所有请求。\n支持IPv4/IPv6段（例如:10.0.0.1/24,fd00::/8）\nIPv6段需同时配置IPv6局域网地址\n注意使用英文逗号"
     },
     {
+      "name": "ipv6_route_unmatched_warning",
+      "value": "路由段含IPv6，但局域网IP未配置IPv6地址：连接时将跳过IPv6段（IPv6流量不走VPN）"
+    },
+    {
       "name": "share_ability_label",
       "value": "WireGuard 分享"
     },
