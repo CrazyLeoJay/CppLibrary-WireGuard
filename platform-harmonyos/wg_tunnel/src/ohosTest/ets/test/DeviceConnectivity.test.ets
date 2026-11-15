@@ -63,20 +63,23 @@ export default function deviceConnectivityTest() {
         return;
       }
 
-      // 1. 运行时解析服务端地址（优先 IPv6；无 v6 出口的环境降级 v4）
+      // 1. 运行时解析服务端地址（优先 IPv6；无 v6 出口的环境降级 v4）。
+      //    按地址内容判族（含':'为v6、含'.'为v4），不依赖 NetAddress.family——
+      //    family 字段实测语义为 1=IPv4/2=IPv6（见 DnsResolve.ets 注释），易踩反
       let serverIp = '';
       let serverIsIpv4 = false;
       const addresses: Array<connection.NetAddress> =
         await connection.getAddressesByName(SERVER_ENDPOINT_DOMAIN);
-      const ipv6 = addresses.find((a: connection.NetAddress) => a.family === 1);
-      const ipv4 = addresses.find((a: connection.NetAddress) => a.family === 0 && !!a.address);
+      const ipv6 = addresses.find((a: connection.NetAddress) => a.address.includes(':'));
+      const ipv4 = addresses.find((a: connection.NetAddress) =>
+        a.address.includes('.') && !a.address.includes(':'));
       if (ipv6?.address) {
         serverIp = ipv6.address;
       } else if (ipv4?.address) {
         serverIp = ipv4.address;
         serverIsIpv4 = true;
       }
-      console.info(`${TAG} ${SERVER_ENDPOINT_DOMAIN} 解析=${serverIp || '无'}（v6优先）`);
+      console.info(`${TAG} ${SERVER_ENDPOINT_DOMAIN} 解析=${serverIp || '无'}（v6优先，按内容判族）`);
       if (!serverIp) {
         console.info(`${TAG} [SKIP] 域名无可用解析（v6/v4 均无），跳过连通性断言`);
         return;
