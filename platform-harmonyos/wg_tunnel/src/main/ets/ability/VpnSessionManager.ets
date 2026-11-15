@@ -56,6 +56,11 @@ export class VpnSessionManager {
   private lastRestartAt: number = 0;
   /** 链路连续异常计数（SOCKET_ERROR递增，成功入站/建链成功清零）：分级恢复用 */
   private linkFailCount: number = 0;
+  /** 网络事件去抖定时器：WiFi开关抖动期系统连发netAvailable/propertiesChange，
+   *  合并窗口内只处理最后一次（每次完整DNS重解析会阻塞主线程~2s并放大事件风暴） */
+  private netChangeDebounceTimer?: number;
+  /** SOCKET_ERROR 的 CommonEvent 发布限流时刻：冷却内不重复publish（CES风暴被系统击杀教训） */
+  private lastSocketErrorPublishAt: number = 0;
   private netConnection?: connection.NetConnection;
   /** 网络监听注册时刻：register后系统会立即回调当前网络（netAvailable/propertiesChange基线回调），
    *  非真实网络变化——窗口期内拒绝触发重建/漫游，避免刚建好的隧道立刻被拆建 */
@@ -400,7 +405,13 @@ export class VpnSessionManager {
       // C层维护职责：链路故障上报，分级恢复（真机实测：网络切换瞬断的
       // sendto ENETUNREACH(101) 也走这里，直接整体重建会把系统VPN拆掉）
       LLog.warn(TAG, `收到Socket链路异常事件：${msg.msg}，评估分级恢复`);
-      WireGuard.event.publishVpnStreamLogs(msg);
+      // 发布限流（5s内不重复publish）：网络抖动期C层连续上报，逐条发
+      // CommonEvent会触发CES限流（实测风暴后进程遭OnRemoteDied击杀）；
+      // 首条已携带信号，后续仅本地分级处理
+      if (Date.now() - this.lastSocketErrorPublishAt >= 5000) {
+        this.lastSocketErrorPublishAt = Date.now();
+        WireGuard.event.publishVpnStreamLogs(msg);
+      }
       if (this.isReconnecting || this.isRestarting) {
         // 漫游/重建已在进行，本事件多为旧socket的余波，忽略
         LLog.info(TAG, '漫游/重建进行中，忽略本次SOCKET_ERROR触发');
@@ -467,8 +478,8 @@ export class VpnSessionManager {
       this.unregisterNetConnection();
       this.netConnection = connection.createNetConnection();
       this.netConnection.on('netAvailable', () => {
-        LLog.info(TAG, "网络可用变化，触发DNS重新解析");
-        this.onNetworkChanged();
+        LLog.info(TAG, "网络可用变化（去抖合并）");
+        this.scheduleNetworkChanged();
       });
       this.netConnection.on('netLost', () => {
         LLog.info(TAG, "网络丢失");
@@ -478,8 +489,8 @@ export class VpnSessionManager {
         LLog.info(TAG, `网络能力变化: ${type}`);
       });
       this.netConnection.on('netConnectionPropertiesChange', () => {
-        LLog.info(TAG, "网络连接属性变化，触发DNS重新解析");
-        this.onNetworkChanged();
+        LLog.info(TAG, "网络连接属性变化（去抖合并）");
+        this.scheduleNetworkChanged();
       });
       // 记录注册时刻：register后系统立即回调当前网络作为基线，窗口期内不当作真实变化
       this.netWatchRegisteredAt = Date.now();
@@ -489,6 +500,22 @@ export class VpnSessionManager {
     } catch (e) {
       LLog.error(TAG, `注册网络监听失败: ${JSON.stringify(e)}`);
     }
+  }
+
+  /**
+   * 网络变化去抖（1s合并窗口）：WiFi开关抖动期系统会在数秒内连发
+   * netAvailable/propertiesChange 多次，逐条处理=多次完整DNS重解析
+   * （主线程getAddressesByName阻塞~2s）+多次漫游+事件风暴（实测被CES
+   * 限流告警后进程遭OnRemoteDied击杀）。合并为窗口至多一次处理。
+   */
+  private scheduleNetworkChanged(): void {
+    if (this.netChangeDebounceTimer != undefined) {
+      return; // 窗口内已有待处理的网络变化，合并
+    }
+    this.netChangeDebounceTimer = setTimeout((): void => {
+      this.netChangeDebounceTimer = undefined;
+      this.onNetworkChanged();
+    }, 1000);
   }
 
   private getNetTypeDescription(data: connection.NetCapabilityInfo): string {
@@ -506,6 +533,10 @@ export class VpnSessionManager {
   }
 
   private unregisterNetConnection(): void {
+    if (this.netChangeDebounceTimer != undefined) {
+      clearTimeout(this.netChangeDebounceTimer);
+      this.netChangeDebounceTimer = undefined;
+    }
     if (this.netConnection) {
       try {
         this.netConnection.unregister(() => {
