@@ -32,6 +32,21 @@ import { PersistenceV2, UIUtils } from '@kit.ArkUI';
 const TAG = "主页"
 
 /**
+ * 剪贴板配置读取结果
+ *
+ * - conf 有值：解析成功，可直接进确认弹窗落库
+ * - looksLikeConf=true 且 conf 无值：文本含 [Interface]/[Peer] 段头（是一份配置），
+ *   但参数短缺/非法——error 携带 C 层 validateConf 的详细校验信息（如
+ *   "Interface PrivateKey 不能为空"、"Peer Endpoint 端口无效，范围应为 1-65535"）
+ * - 其余：剪贴板空/无文本/与配置无关的杂文本
+ */
+export interface ClipboardConfResult {
+  conf?: WGConf;
+  looksLikeConf: boolean;
+  error?: string;
+}
+
+/**
  * 主页数据持有
  */
 @ObservedV2
@@ -122,25 +137,38 @@ export default class WGMainViewModel {
   /**
    * 读取剪贴板并尝试按WireGuard配置解析（主页"从剪贴板读取"入口）
    *
-   * @returns 识别成功返回 WGConf；剪贴板为空/无文本/非配置格式返回 undefined（不抛出，
-   * 调用方据此切换菜单括号文案；点击项时未识别则toast提示）
+   * 段头启发式：C 层解析器对无 [Interface]/[Peer] 段头的杂文本会丢弃全部行、
+   * 最终同样在 validateConf 抛"PrivateKey 不能为空"——不能只凭异常区分
+   * "是配置但缺参"与"根本不是配置"。这里先用段头判定 looksLikeConf，
+   * 是配置时把 C 层详细校验信息透出给调用方展示。
+   *
+   * @returns 解析结果三态（见 ClipboardConfResult），不抛出
    */
-  async readWGConfFromClipboard(): Promise<WGConf | undefined> {
+  async readWGConfFromClipboard(): Promise<ClipboardConfResult> {
+    const result: ClipboardConfResult = { looksLikeConf: false };
+    let text: string | undefined;
     try {
       const board = pasteboard.getSystemPasteboard();
       if (!(await board.hasData())) {
-        return undefined;
+        return result;
       }
-      const text = (await board.getData()).getPrimaryText();
-      if (!text || text.trim().length === 0) {
-        return undefined;
-      }
-      return await WireGuard.readWgConf(text);
+      text = (await board.getData()).getPrimaryText();
     } catch (e) {
-      // 非配置文本或解析失败：按"未识别"处理，不打断调用方
-      LLog.info(TAG, `剪贴板内容未识别为配置: ${e instanceof Error ? e.message : String(e)}`);
-      return undefined;
+      LLog.info(TAG, `剪贴板读取失败: ${e instanceof Error ? e.message : String(e)}`);
+      return result;
     }
+    if (!text || text.trim().length === 0) {
+      return result;
+    }
+    // 真实配置必含段头（大小写不敏感）；含 [Peer] 也算（可能只复制了 Peer 片段）
+    result.looksLikeConf = /\[interface\]/i.test(text) || /\[peer\]/i.test(text);
+    try {
+      result.conf = await WireGuard.readWgConf(text);
+    } catch (e) {
+      result.error = e instanceof Error ? e.message : String(e);
+      LLog.info(TAG, `剪贴板配置解析失败(looksLikeConf=${result.looksLikeConf}): ${result.error}`);
+    }
+    return result;
   }
 
   makeQRCode(content: string, showListener: (clearCache: () => void) => void) {

@@ -340,17 +340,23 @@ export struct WGMainView {
         action: () => {
           // 以点击时刻的剪贴板为准（标签可能滞后）：识别成功走与扫码相同的确认弹窗链路
           this.vm.readWGConfFromClipboard()
-            .then((wgConf) => {
-              if (wgConf === undefined) {
-                try {
-                  this.getUIContext().getPromptAction()
-                    .showToast({ message: '剪贴板中未识别到配置，请先复制配置内容' });
-                } catch (error) {
-                  LLog.error(TAG, error)
-                }
+            .then((r) => {
+              let message: string | undefined;
+              if (r.conf !== undefined) {
+                this.newConfigDialog(r.conf);
                 return;
               }
-              this.newConfigDialog(wgConf);
+              if (r.looksLikeConf) {
+                // 格式对得上但参数短缺/非法：透出 C 层 validateConf 的详细原因
+                message = `配置校验未通过：${r.error ?? '未知原因'}`;
+              } else {
+                message = '剪贴板中未识别到配置，请先复制配置内容';
+              }
+              try {
+                this.getUIContext().getPromptAction().showToast({ message: message });
+              } catch (error) {
+                LLog.error(TAG, error)
+              }
             })
             .catch((e: BusinessError) => {
               LLog.warn(TAG, e)
@@ -374,7 +380,7 @@ export struct WGMainView {
    */
   private refreshClipboardConfState(): Promise<void> {
     const read = this.vm.readWGConfFromClipboard()
-      .then((wgConf): boolean => wgConf !== undefined)
+      .then((r): boolean => r.conf !== undefined)
       .catch((): boolean => false)
       .then((has: boolean): void => {
         if (has !== this.clipboardHasConf) {
