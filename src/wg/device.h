@@ -149,6 +149,20 @@ namespace WireGuard {
         int swapSocket();
 
         /**
+         * 运行时更新指定Peer的端点（域名端点网络切换重解析后热切换）
+         *
+         * 仅更新Peer发送目标（Peer内部端点写有handshakeMutex_保护），已建立的会话
+         * 与密钥全部保留，后续握手/心跳/数据包即发往新端点；通常配合swapSocket()
+         * 一起使用（换端点的同时漫游到新网络源地址）。供宿主在系统VPN（TUN/路由）
+         * 保持不变的前提下完成端点热切换，避免整体重建隧道。
+         *
+         * @param publicKey Peer公钥（设备Peer表的索引键）
+         * @param endpoint 新端点
+         * @return 是否找到对应Peer并完成更新
+         */
+        bool updatePeerEndpoint(const PublicKey &publicKey, const Endpoint &endpoint);
+
+        /**
          * 发送数据包到所有已建立连接的Peer
          * @param data 数据指针
          * @param len 数据长度
