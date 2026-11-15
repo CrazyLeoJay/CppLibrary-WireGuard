@@ -76,6 +76,8 @@ namespace WireGuard {
         MessageInitiation msg;
         try {
             msg = send.encodeHandshakeInitiation(index);
+            // 新契约：构造不置位，发送成功后才标记（测试模拟发送成功）
+            send.markHandshakeInitiationSent();
             LOG_DEBUG("第一次握手:\nmac1:%s\nmac2:%s",
                       crypto::bin2B64(msg.mac1, COOKIE_LEN).c_str(),
                       crypto::bin2B64(msg.mac2, COOKIE_LEN).c_str()
@@ -105,6 +107,8 @@ namespace WireGuard {
         LOG_DEBUG("=============== 发送端：第二次握手协议 =================\n");
         try {
             msg = send.encodeHandshakeInitiation(index);
+            // 新契约：构造不置位，发送成功后才标记（测试模拟发送成功）
+            send.markHandshakeInitiationSent();
             LOG_DEBUG("第二次握手:\nmac1:%s\nmac2:%s",
                       crypto::bin2B64(msg.mac1, COOKIE_LEN).c_str(),
                       crypto::bin2B64(msg.mac2, COOKIE_LEN).c_str()

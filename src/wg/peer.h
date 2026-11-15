@@ -106,6 +106,12 @@ namespace WireGuard {
         MessageInitiation createHandshakeInitiation(const uint32_t &senderIndex, const bool &force = false);
 
         /**
+         * 标记握手发起包"已成功发出"：更新限速时刻并将会话状态置为等待握手响应。
+         * 必须在 socket.write 成功后调用；失败路径不调用，旧会话保持可用。
+         */
+        void markHandshakeSent();
+
+        /**
          * 验证握手响应是否合法 不合法会抛出异常需要处理
          *
          * @param msg 握手消息

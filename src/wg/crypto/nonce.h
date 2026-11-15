@@ -131,6 +131,14 @@ namespace WireGuard {
 
             MessageInitiation encodeHandshakeInitiation(uint32_t senderIndex);
 
+            /**
+             * 标记握手发起包"已成功发出"（置 state=send_created_handshake_initiation_msg）
+             *
+             * encodeHandshakeInitiation 只构造消息不置位；宿主在 socket.write 成功后
+             * 调用本方法。发送失败则不置位——旧会话（若有）保持可用，不受降级影响。
+             */
+            void markHandshakeInitiationSent();
+
             void verifyHandshakeInitiationResponse(const MessageResponse &msg) const;
 
             bool canSendData() override { return state == send_consume_handshake_response_msg; }

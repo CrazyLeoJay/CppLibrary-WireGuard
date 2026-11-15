@@ -95,6 +95,17 @@ namespace WireGuard {
         if (newFd == -1) {
             return -1;
         }
+        // SO_REUSEADDR：swapSocketFd 在 close 旧 fd 前先 bind 新 fd 到同一端口，
+        // 无 REUSEADDR 时配置了监听端口的场景必 EADDRINUSE（新旧并存期）。
+        // 所有 socket（初始+换fd）统一设置，Linux UDP 要求两端都设置才能共存。
+        {
+            int opt = 1;
+            if (setsockopt(newFd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt)) < 0) {
+                perror("setsockopt SO_REUSEADDR");
+                ::close(newFd);
+                return -1;
+            }
+        }
         if (type == DNS::IPV6) {
             // 2. 允许该 socket 同时接收 IPv4 流量（关闭 IPV6_V6ONLY）
             //    使得 bind 到 :: 后，IPv4 包会被自动映射为 ::ffff:xxx.xxx.xxx.xxx 并接收
@@ -109,12 +120,17 @@ namespace WireGuard {
     }
 
     int UDPSocket::resetSocketFd() {
+        // 与 swapSocketFd 互斥：读线程自愈的全量重建与外部swap并发时，
+        // epoll 实例会被重建/关闭替换，swap 的 epoll_ctl 将操作失效实例而误判失败
+        std::lock_guard<std::recursive_mutex> lock(fdOpMutex_);
         return initSocketStart(_port, _bind_address);
     }
 
     int UDPSocket::swapSocketFd() {
+        std::lock_guard<std::recursive_mutex> lock(fdOpMutex_);
         if (!_initialized.load() || epoll_fd_ == -1 || _fd.load() == -1) {
             // 未初始化或处于 select 退化模式，无法原地换 fd，走完整重建
+            // （递归锁：降级路径复用本函数已持有的互斥）
             return resetSocketFd();
         }
         const int newFd = createUdpSocketFd();

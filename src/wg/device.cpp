@@ -343,6 +343,9 @@ namespace WireGuard {
                    socket.isRunning()) {
                 try {
                     LOG_INFO("socket read for count=%{public}d begin", ++i);
+                    // 记录取开始时的fd：swap换fd后旧fd被close，读线程在旧fd上的EBADF
+                    // 属预期瞬态——直接continue用新fd继续，不触发全量重建自愈
+                    const int fdBefore = socket.fd();
                     const ssize_t received = socket.read(buffer.data(), buffer.size(), endpoint);
                     // 立即捕获errno，避免后续日志调用覆盖错误码
                     const int readErrno = errno;
@@ -361,6 +364,12 @@ namespace WireGuard {
                         }
                         if (readErrno == EAGAIN || readErrno == EWOULDBLOCK) {
                             std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                            continue;
+                        }
+                        if (readErrno == EBADF && socket.fd() != fdBefore) {
+                            // 读取期间swapSocketFd已换fd并close旧fd：预期瞬态，直接继续用新fd
+                            LOG_SOCKET("读取期间fd已被swap替换(%{public}d->%{public}d)，跳过重建继续",
+                                       fdBefore, socket.fd());
                             continue;
                         }
                         LOG_SOCKET("Socket读错误 errno=%{public}d，尝试重建", readErrno);
@@ -927,6 +936,9 @@ namespace WireGuard {
             printStreamLogThrow(peer, MessageType::HANDSHAKE_INITIATION, StreamLog::SEND, sizeof(msg), error);
             throw WGException(error);
         }
+        // 发送成功才标记会话进入"等待握手响应"（限速时刻/状态降级都在这一步）：
+        // 失败路径不标记，旧会话保持可用——网络切换瞬断不再废掉健康会话
+        peer->markHandshakeSent();
         peer->addTxBytes(sizeof(msg));
         LOG_INFO("握手请求发送成功，result=%{public}zd", result);
         LOG_INFO(
