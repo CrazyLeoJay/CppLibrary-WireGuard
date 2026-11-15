@@ -160,6 +160,30 @@ namespace WireGuard {
         return true;
     }
 
+    bool Device::handshakePeer(const PublicKey &publicKey) {
+        std::shared_ptr<Peer> peer;
+        {
+            // 与sendPacket等遍历路径同锁查表；sendInitiation内部会加_indexMutex
+            // （createNewIndex），必须在_peerMutex锁外调用防死锁（见handleResponse处注释）
+            std::lock_guard<std::mutex> lock(_peerMutex);
+            const auto it = _peers.find(publicKey);
+            if (it == _peers.end() || !it->second) {
+                LOG_INFO("handshakePeer 未找到对应Peer");
+                return false;
+            }
+            peer = it->second;
+        }
+        try {
+            // force=true：端点刚热切换，绕过重试退避立即发起新一轮握手
+            sendInitiation(peer, true);
+            return true;
+        } catch (const std::exception &e) {
+            // 一般是创建握手过于频繁，交由心跳线程按既有节奏自然重试
+            LOG_WARN("handshakePeer 发送失败（心跳线程稍后自然重试）: %{public}s", e.what());
+            return false;
+        }
+    }
+
     void Device::sendPacket(const uint8_t *data, const size_t len) const {
         std::lock_guard<std::mutex> lock(_peerMutex);
         for (const auto &pair: _peers) {
