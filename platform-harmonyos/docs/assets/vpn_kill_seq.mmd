@@ -1,0 +1,39 @@
+<!-- .mmd是真源（mermaid sequenceDiagram），同名.svg为派生物，变更后经design-suite render_mermaid重渲染 -->
+sequenceDiagram
+    autonumber
+    participant NET as 网络环境
+    participant VEA as VEA进程(ArkTS)
+    participant DEV as C层Device
+    participant NOI as Noise状态机
+    participant SKT as UDPSocket
+    participant VPN as 系统VPN(tun)
+    participant KAM as 主进程守护
+
+    NET->>DEV: 关WiFi, 蜂窝接管
+    DEV->>DEV: 心跳sendto连续3次失败
+    DEV-->>VEA: SOCKET_ERROR
+    VEA->>DEV: count=1 换fd漫游+强制握手
+    DEV->>NOI: 构造握手消息(尚未发送)
+    NOI-->>DEV: state置位: 会话降级不可发数据
+    DEV->>SKT: write 握手包
+    SKT-->>DEV: ENETUNREACH 包没发出
+    Note over NOI,SKT: 毒点A: 会话已废+包未发出=旧会话白白牺牲
+    loop 服务器蜂窝不可达(家宽场景)
+        DEV->>SKT: 心跳每5s重试握手
+        SKT-->>DEV: 失败(且失败也消耗限速窗口)
+    end
+    DEV-->>VEA: 120s无入站 判死SOCKET_ERROR
+    VEA->>VEA: count=2 漫游+再强制握手(在途响应互废)
+    DEV-->>VEA: 再判死, count=3 升级restart
+    VEA->>VPN: stopServer destroy系统VPN(被杀)
+    Note over VEA,VPN: 被杀实锤: 重建后计数清零, 回到判死循环(2~6分钟/轮)
+
+    par 并行链(无蜂窝更易触发)
+        KAM->>VEA: 90s无通知 发查询
+        Note right of VEA: 主线程被DNS阻塞5~10s
+        VEA-->>KAM: 回复迟到
+        KAM->>KAM: 5s超时, 误判冻结
+        KAM->>VEA: 强重启杀健康VEA(先拆VPN再杀进程)
+        VEA-->>KAM: 无网重启DNS失败 THROW
+        KAM->>KAM: 回滚开关, VPN永久死
+    end
