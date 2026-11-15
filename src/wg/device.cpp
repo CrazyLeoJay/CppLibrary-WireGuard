@@ -142,6 +142,24 @@ namespace WireGuard {
         return fd;
     }
 
+    bool Device::updatePeerEndpoint(const PublicKey &publicKey, const Endpoint &endpoint) {
+        std::shared_ptr<Peer> peer;
+        {
+            // 与sendPacket等遍历路径同锁：查表期间Peer表不被并发修改
+            std::lock_guard<std::mutex> lock(_peerMutex);
+            const auto it = _peers.find(publicKey);
+            if (it == _peers.end() || !it->second) {
+                LOG_INFO("updatePeerEndpoint 未找到对应Peer，更新失败");
+                return false;
+            }
+            peer = it->second;
+        }
+        // Peer内部handshakeMutex_保护端点写；会话与密钥不动，后续发送即走新端点
+        peer->updateEndpoint(endpoint);
+        LOG_INFO("updatePeerEndpoint Peer端点已热更新 port=%{public}d", endpoint.port);
+        return true;
+    }
+
     void Device::sendPacket(const uint8_t *data, const size_t len) const {
         std::lock_guard<std::mutex> lock(_peerMutex);
         for (const auto &pair: _peers) {
