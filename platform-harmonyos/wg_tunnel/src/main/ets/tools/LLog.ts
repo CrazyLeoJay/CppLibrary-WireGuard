@@ -19,6 +19,7 @@ import hilog from '@ohos.hilog'
 const TAG = "llog tools"
 
 let DEBUG_MODE: boolean = false
+let STREAM_LOG: boolean = false // 流日志，用于记录数据响应，各个流程中的标记，量会比较大
 
 export type ErrorParams = string | { error: any, message?: string } | Error
 
@@ -76,6 +77,12 @@ class LogImpl {
   dev(tag: string, msg: ErrorParams, ...any: any[]) {
     if (DEBUG_MODE) {
       hilog.debug(this.domain, `${this.defaultPrefix}${tag}`, this.p2s(msg), ...any)
+    }
+  }
+
+  streamInfo(tag: string, msg: ErrorParams, ...any: any[]) {
+    if (STREAM_LOG && DEBUG_MODE) {
+      hilog.info(this.domain, `${this.defaultPrefix}${tag}`, this.p2s(msg), ...any)
     }
   }
 }

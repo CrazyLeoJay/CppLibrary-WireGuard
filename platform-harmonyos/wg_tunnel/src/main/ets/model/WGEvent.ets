@@ -63,8 +63,7 @@ export class SubEvent implements SubEventCancel {
         error?.(err)
         return;
       }
-      LLog.dev(TAG, `Succeeded in creating subscriber. tag: ${this.tag}`);
-
+      LLog.streamInfo(TAG, `Succeeded in creating subscriber. tag: ${this.tag}`);
       try {
         invoke(data)
       } catch (err) {
@@ -93,7 +92,7 @@ export class WGSystemEventDef {
           const msg = JSON.stringify(err.message);
           LLog.error(TAG, `发布 (${tag}) 事件 failed, code is ${code}, message is ${msg}`)
         } else {
-          LLog.dev(TAG, `发布 (${tag}) 事件 success。data=${data}`);
+          LLog.streamInfo(TAG, `发布 (${tag}) 事件 success。data=${data}`);
         }
       }
       if (data) {
@@ -161,7 +160,7 @@ export class WGSystemEventDef {
     // 发布时刻：订阅端据此做新鲜度校验与单调同步（休眠积压的陈旧广播不得倒灌）
     params.ts = Date.now()
     this.publish(VPN_STATUS_CHANGE, JSON.stringify(params))
-    LLog.info(TAG, `通知变化：${JSON.stringify(params)}`)
+    LLog.streamInfo(TAG, `通知变化：${JSON.stringify(params)}`)
   }
 
   /**
@@ -215,7 +214,7 @@ export class WGSystemEventDef {
           const selfReply: VPNEventStatusParams =
             { isOpen: false, tag: VpnEventTag.QUERY_NO_RUNNING, ts: Date.now() }
           this.publish(VPN_STATUS_CHANGE, JSON.stringify(selfReply))
-          LLog.info(TAG, `通知变化：${JSON.stringify(selfReply)}`)
+          LLog.streamInfo(TAG, `通知变化：${JSON.stringify(selfReply)}`)
         }
       })
   }

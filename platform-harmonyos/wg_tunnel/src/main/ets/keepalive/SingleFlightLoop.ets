@@ -128,7 +128,7 @@ export class SingleFlightLoop {
     if (!this.started) {
       // 保底单轮同样单飞行：执行中到达的信号丢弃（runOnce 内部消化异常，finally 必然复位）
       if (this.bootstrapRunning) {
-        LLog.info(TAG, `信号(${source})：保底单轮执行中，视为已触发，丢弃`);
+        LLog.streamInfo(TAG, `信号(${source})：保底单轮执行中，视为已触发，丢弃`);
         return;
       }
       this.bootstrapRunning = true;
@@ -142,7 +142,7 @@ export class SingleFlightLoop {
     this.pendingSource = source;
     if (!this.wakeWaiter(WakeReason.SIGNAL)) {
       this.pendingSource = '';
-      LLog.info(TAG, `信号(${source})：执行中，视为已触发，丢弃`);
+      LLog.streamInfo(TAG, `信号(${source})：执行中，视为已触发，丢弃`);
     }
   }
 
@@ -167,7 +167,7 @@ export class SingleFlightLoop {
   private async runOnce(source: string, gen: number): Promise<void> {
     const sinceLast: number = Date.now() - this.lastRoundEnd;
     if (this.lastRoundEnd > 0 && sinceLast < this.minRoundGap) {
-      LLog.info(TAG, `信号(${source})距上一轮结束仅${sinceLast}ms，推迟${this.minRoundGap - sinceLast}ms`);
+      LLog.streamInfo(TAG, `信号(${source})距上一轮结束仅${sinceLast}ms，推迟${this.minRoundGap - sinceLast}ms`);
       await this.sleep(this.minRoundGap - sinceLast);
       if (!this.running || gen !== this.epoch) {
         return;

@@ -199,7 +199,7 @@ export default class WGConfigPreViewModel {
   updateStreamParams(log: StreamLogMessage) {
     if (this.isVpnOpen) { // 如果vpn开启才需要更新，后续应该添加接口的 私钥 比对，判断日志是否为当前日志的日志。可以在注册时就指定。
       this.logData.updateLogMessage(log);
-      LLog.debug(TAG, `stream log: index=${log.peerIndex} receive=${log.sc.receiveTotal} send=${log.sc.sendTotal ?? 0}`)
+      LLog.streamInfo(TAG, `stream log: index=${log.peerIndex} receive=${log.sc.receiveTotal} send=${log.sc.sendTotal ?? 0}`)
     }
   }
 

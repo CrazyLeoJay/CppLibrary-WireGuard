@@ -511,25 +511,6 @@ struct WGSettingView {
           .color($r('app.color.wg_divider_color'))
           .strokeWidth(1)
 
-        // 好评弹窗测试：评论服务不支持模拟器，需真机（已登录华为账号）验证系统弹窗链路
-        Row() {
-          Column({ space: '2vp' }) {
-            Text('好评弹窗测试')
-              .fontSize('16fp')
-            Text('直接拉起应用内评论弹窗（仅真机支持，需登录华为账号）')
-              .fontSize('12fp')
-              .fontColor($r('sys.color.font_tertiary'))
-          }
-          .alignItems(HorizontalAlign.Start)
-          .layoutWeight(1)
-
-          Blank()
-          SymbolGlyph($r('sys.symbol.chevron_right'))
-        }
-        .width('100%')
-        .onClick(() => {
-          this.vm.testCommentDialog(this.getUIContext());
-        })
       }
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
