@@ -1129,9 +1129,24 @@ export class VpnKeepAliveManager {
       }
 
       if (tag === VpnEventTag.QUERY_NO_RUNNING) {
-        // 仅表示"查询时VEA未运行"的信息事件（发布时不带vpnThreadRunning），
-        // 不能落入下方"进程关闭"分支误回滚开关意图（如启动窗口期回前台触发查询）
-        LLog.info(TAG, 'QUERY_NO_RUNNING：VEA未运行，忽略，不影响开关意图');
+        // 查询时VEA未运行：信息事件（发布时不带vpnThreadRunning），不落入下方
+        // "进程关闭"分支回滚开关意图（启动窗口期回前台触发查询是正常中间态）。
+        // 但开关宽限期（8s）外且意图开启 = VEA真死（系统杀/冻结后死亡）：
+        // 不再等90s通知陈旧超时的控制面消歧（那条路仍兜底），立即强制重启修复，
+        // 意图保持开实现自动恢复；连续修复失败超限时由 repairVpnProcess 回滚并提示
+        const graceStatus = WireGuard.config.status.getConfig();
+        if (graceStatus.isSwitchOpen && !this.isForceRestarting
+          && (Date.now() - graceStatus.lastSwitchOnTime) >= this.params.switchGraceMs) {
+          LLog.warn(TAG, 'QUERY_NO_RUNNING：VEA未运行且非启动窗口（意图开启），立即触发强制重启修复');
+          // 强重启中间态：状态条保持"服务运行等待握手"，不显示陈旧的已连接
+          vpnRunStatusState.onSessionEnd(true);
+          this.repairVpnProcess()
+            .catch((e: BusinessError): void => {
+              LLog.error(TAG, { error: e, message: 'QUERY_NO_RUNNING触发的进程修复异常' });
+            });
+        } else {
+          LLog.info(TAG, 'QUERY_NO_RUNNING：VEA未运行（启动窗口/意图已关/强重启中），忽略');
+        }
         return;
       }
 
