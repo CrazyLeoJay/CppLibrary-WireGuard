@@ -34,6 +34,8 @@ const KEYS: Record<string, preferences.ValueType> = {
   'developer_mode': BuildProfile.DEBUG as preferences.ValueType,
   'default_filter_mode': 1 as preferences.ValueType, // 默认黑名单
   'custom_features_enabled': true as preferences.ValueType, // 默认启用
+  'review_connect_streak': 0 as preferences.ValueType, // 评论引导：连接成功累计（3次一展示）
+  'review_last_show_day': '' as preferences.ValueType, // 评论引导：上次展示日（每天最多一次）
 };
 
 /**
@@ -129,6 +131,38 @@ class WGSettingsPrefsImpl {
     this.prefs.putSync('default_filter_mode', value);
     this.prefs.flushSync();
     LLog.info(TAG, `defaultFilterMode set to ${value}`);
+  }
+
+  /** 评论引导：距上次展示期间的连接成功累计次数（达到阈值展示并清零） */
+  getReviewConnectStreak(): number {
+    if (!this.prefs) {
+      return 0;
+    }
+    return this.prefs.getSync('review_connect_streak', 0) as number;
+  }
+
+  setReviewConnectStreak(value: number): void {
+    if (!this.prefs) {
+      return;
+    }
+    this.prefs.putSync('review_connect_streak', value);
+    this.prefs.flushSync();
+  }
+
+  /** 评论引导：上次展示日期（本地时区 YYYY-MM-DD，''=从未），每天最多展示一次 */
+  getReviewLastShowDay(): string {
+    if (!this.prefs) {
+      return '';
+    }
+    return this.prefs.getSync('review_last_show_day', '') as string;
+  }
+
+  setReviewLastShowDay(value: string): void {
+    if (!this.prefs) {
+      return;
+    }
+    this.prefs.putSync('review_last_show_day', value);
+    this.prefs.flushSync();
   }
 }
 

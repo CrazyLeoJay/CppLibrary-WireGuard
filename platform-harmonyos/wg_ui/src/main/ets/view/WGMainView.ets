@@ -20,12 +20,15 @@ import { ComponentContent, promptAction, SymbolGlyphModifier } from '@kit.ArkUI'
 import { LLog } from 'wg_tunnel/src/main/ets/tools/LLog';
 import { WireGuardNav } from '../model/WireGuardNav';
 import { QRCodeNewConfig, QRCodeNewConfig as QRCodeNewParams, QRCodeNewWGConfDialog } from './QRCodeNewWGConfDialog';
-import { WGConf, WireGuard, vpnRunStatusState, VpnRunStatusState, VpnRunPhase, StreamLogMessage, VpnEventTag } from 'wg_tunnel';
+import { WGConf, WireGuard, vpnRunStatusState, VpnRunStatusState, VpnRunPhase, StreamLogMessage, VpnEventTag, WGSettingsPrefs } from 'wg_tunnel';
 import { cardMaterial, floatingMaterial, supportsImmersiveMaterial } from '../ui/WGImmersiveMaterial';
 import { ReviewGuide } from '../model/ReviewGuideManager';
 import { common } from '@kit.AbilityKit';
 
 const TAG = "WG主页";
+
+/** 评论引导应用侧门槛：每累计N次连接成功（含切换配置）展示一次系统评论弹窗 */
+const REVIEW_CONNECT_THRESHOLD = 3;
 
 /** 鸿蒙7内嵌卡片行：沉浸光感玻璃卡（API26+）+ 系统圆角档 + 行间距；<26 回落系统卡片底色 */
 @Extend(ListItem)
@@ -138,28 +141,45 @@ export struct WGMainViewNavDest {
   }
 
   /**
-   * VPN连接成功沿（非CONNECTED → CONNECTED）：延迟3秒直接拉起系统评论弹窗。
-   * 频控完全交给系统官方策略（每版本一次/距上次评分满一年/弹窗次数上限，
-   * 配额尽自动拒绝）；延迟避开连接瞬间的UI变化；离开主页则本次不打扰。
+   * VPN连接成功沿（非CONNECTED → CONNECTED，含首次开启与切换配置）：
+   * 连接成功累计+1；应用侧门槛=累计3次展示一次+每天最多一次（持久化），
+   * 系统官方频控（每版本一次/距上次评分满一年/弹窗次数上限）继续在外层兜底。
    */
   @Monitor('vpnStatus.phase')
   onVpnPhaseChange(mon: IMonitor): void {
     const now = mon.value<VpnRunPhase>()?.now;
     const before = mon.value<VpnRunPhase>()?.before;
     if (now === VpnRunPhase.CONNECTED && before !== VpnRunPhase.CONNECTED) {
-      this.scheduleReviewAsk();
+      const streak = WGSettingsPrefs.getReviewConnectStreak() + 1;
+      WGSettingsPrefs.setReviewConnectStreak(streak);
+      if (streak >= REVIEW_CONNECT_THRESHOLD) {
+        this.scheduleReviewAsk(streak);
+      }
     }
   }
 
-  private scheduleReviewAsk(): void {
+  /**
+   * 延迟3秒评估并拉起系统评论弹窗（应用侧门槛通过才调官方API）：
+   * 延迟避开连接瞬间的UI变化；离开主页则本次不展示（计数保留）。
+   */
+  private scheduleReviewAsk(streak: number): void {
     if (this.reviewAskTimer != undefined) {
       clearTimeout(this.reviewAskTimer);
     }
     this.reviewAskTimer = setTimeout((): void => {
       this.reviewAskTimer = undefined;
       if (!this.mainPageVisible) {
+        return; // 本次不展示，streak已达标保留，下次连接成功沿再评估
+      }
+      // 每天最多展示一次（本地时区日期）
+      const d = new Date();
+      const today = `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+      if (WGSettingsPrefs.getReviewLastShowDay() === today) {
         return;
       }
+      // 记账前置：调用官方API即算本次展示（无论系统侧结果如何），streak清零
+      WGSettingsPrefs.setReviewLastShowDay(today);
+      WGSettingsPrefs.setReviewConnectStreak(0);
       const ui = this.getUIContext();
       const abilityContext = ui.getHostContext() as common.UIAbilityContext;
       ReviewGuide.requestComment(abilityContext, ui)
