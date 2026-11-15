@@ -23,6 +23,7 @@ import { image } from '@kit.ImageKit';
 import { SortColumnName, WGConf, WGDBConf, MessageType, StreamLogMessage } from 'wg_tunnel';
 import { vpnToggleService, vpnToggleState } from './VpnToggleService';
 import { picker } from '@kit.CoreFileKit';
+import pasteboard from '@ohos.pasteboard';
 import { common } from '@kit.AbilityKit';
 import WGAppException from 'wg_tunnel/src/main/ets/error/WGAppException';
 import { AppErrorCode } from 'wg_tunnel/src/main/ets/error/AppErrorCode';
@@ -116,6 +117,30 @@ export default class WGMainViewModel {
         LLog.info(TAG, `扫描结果：${data.originalValue}`)
         return WireGuard.readWgConf(data.originalValue)
       })
+  }
+
+  /**
+   * 读取剪贴板并尝试按WireGuard配置解析（主页"从剪贴板读取"入口）
+   *
+   * @returns 识别成功返回 WGConf；剪贴板为空/无文本/非配置格式返回 undefined（不抛出，
+   * 调用方据此切换菜单括号文案；点击项时未识别则toast提示）
+   */
+  async readWGConfFromClipboard(): Promise<WGConf | undefined> {
+    try {
+      const board = pasteboard.getSystemPasteboard();
+      if (!(await board.hasData())) {
+        return undefined;
+      }
+      const text = (await board.getData()).getPrimaryText();
+      if (!text || text.trim().length === 0) {
+        return undefined;
+      }
+      return await WireGuard.readWgConf(text);
+    } catch (e) {
+      // 非配置文本或解析失败：按"未识别"处理，不打断调用方
+      LLog.info(TAG, `剪贴板内容未识别为配置: ${e instanceof Error ? e.message : String(e)}`);
+      return undefined;
+    }
   }
 
   makeQRCode(content: string, showListener: (clearCache: () => void) => void) {

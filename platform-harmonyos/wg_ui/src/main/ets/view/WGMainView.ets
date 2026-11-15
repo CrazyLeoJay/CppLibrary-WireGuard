@@ -276,67 +276,117 @@ export struct WGMainView {
   listScroller: ListScroller = new ListScroller();
   private tickTimer?: number;
   private deleteFxTimer?: number;
-  funcBtn: MenuElement[] = [
-    {
-      value: "选择conf或者zip文件导入配置",
-      action: () => {
-        // 通过文件系统，读取配置文件，识别后添加到数据列表
-        this.vm.readWGConfForSystemFile(this.getUIContext())
-          .then((wgConf) => {
-            if (wgConf instanceof Array) {
-              LLog.info(TAG, `成功导入 ${wgConf.length} 个配置，无需弹窗。`)
-              try {
-                this.getUIContext().getPromptAction()
-                  .showToast({
-                    message: `成功导入 ${wgConf.length} 个配置。`
-                  })
-              } catch (error) {
-                LLog.error(TAG, error)
+  /** 添加菜单（@Local+整体重建：识别态变化时换新数组驱动bindMenu刷新文案） */
+  @Local funcBtn: MenuElement[] = [];
+  /** 剪贴板当前是否识别到配置（决定"从剪贴板读取"项的括号文案） */
+  private clipboardHasConf: boolean = false;
+
+  /** 重建添加菜单项（剪贴板识别态变化后调用；V2下bindMenu动态文案靠换数组刷新） */
+  private rebuildFuncBtn(): void {
+    this.funcBtn = [
+      {
+        value: "选择conf或者zip文件导入配置",
+        action: () => {
+          // 通过文件系统，读取配置文件，识别后添加到数据列表
+          this.vm.readWGConfForSystemFile(this.getUIContext())
+            .then((wgConf) => {
+              if (wgConf instanceof Array) {
+                LLog.info(TAG, `成功导入 ${wgConf.length} 个配置，无需弹窗。`)
+                try {
+                  this.getUIContext().getPromptAction()
+                    .showToast({
+                      message: `成功导入 ${wgConf.length} 个配置。`
+                    })
+                } catch (error) {
+                  LLog.error(TAG, error)
+                }
+              } else {
+                this.newConfigDialog(wgConf);
               }
-            } else {
-              this.newConfigDialog(wgConf);
-            }
-            this.vm.loadConfigs()
-          })
-          .catch((e: BusinessError) => {
-            LLog.warn(TAG, e)
-          })
-      }
-    },
-    {
-      value: "扫描二维码添加",
-      action: () => {
-        this.vm.scanQRCodeAdd(this.getUIContext())
-          .then((wgConf) => {
-            this.newConfigDialog(wgConf);
-          })
-          .catch((e: BusinessError) => {
-            if (e.code == 1000500002) {
-              LLog.info(TAG, "用户去取消了二维码扫描")
-              return
-            }
-            LLog.error(TAG, {
-              message: `code=${e.code}`
-            , error: e
+              this.vm.loadConfigs()
             })
-            try {
-              this.getUIContext().getPromptAction().showToast({
-                message: e.message
+            .catch((e: BusinessError) => {
+              LLog.warn(TAG, e)
+            })
+        }
+      },
+      {
+        value: "扫描二维码添加",
+        action: () => {
+          this.vm.scanQRCodeAdd(this.getUIContext())
+            .then((wgConf) => {
+              this.newConfigDialog(wgConf);
+            })
+            .catch((e: BusinessError) => {
+              if (e.code == 1000500002) {
+                LLog.info(TAG, "用户去取消了二维码扫描")
+                return
+              }
+              LLog.error(TAG, {
+                message: `code=${e.code}`
+              , error: e
               })
-            } catch (error) {
-            }
-          })
-      }
-    },
-    {
-      value: "手动添加",
-      action: () => {
-        WireGuardNav.navDescToNewWGConfigView(this.vm.nav, undefined, () => {
-          this.vm.loadConfigs();
-        });
-      }
-    },
-  ];
+              try {
+                this.getUIContext().getPromptAction().showToast({
+                  message: e.message
+                })
+              } catch (error) {
+              }
+            })
+        }
+      },
+      {
+        value: this.clipboardHasConf ? "从剪贴板读取（已识别到配置）" : "从剪贴板读取（可复制配置添加）",
+        action: () => {
+          // 以点击时刻的剪贴板为准（标签可能滞后）：识别成功走与扫码相同的确认弹窗链路
+          this.vm.readWGConfFromClipboard()
+            .then((wgConf) => {
+              if (wgConf === undefined) {
+                try {
+                  this.getUIContext().getPromptAction()
+                    .showToast({ message: '剪贴板中未识别到配置，请先复制配置内容' });
+                } catch (error) {
+                  LLog.error(TAG, error)
+                }
+                return;
+              }
+              this.newConfigDialog(wgConf);
+            })
+            .catch((e: BusinessError) => {
+              LLog.warn(TAG, e)
+            })
+        }
+      },
+      {
+        value: "手动添加",
+        action: () => {
+          WireGuardNav.navDescToNewWGConfigView(this.vm.nav, undefined, () => {
+            this.vm.loadConfigs();
+          });
+        }
+      },
+    ];
+  }
+
+  /**
+   * 刷新剪贴板配置识别状态，结果变化时重建菜单文案
+   * 300ms兜底：剪贴板服务异常时不让调用方（如打开添加菜单）久等
+   */
+  private refreshClipboardConfState(): Promise<void> {
+    const read = this.vm.readWGConfFromClipboard()
+      .then((wgConf): boolean => wgConf !== undefined)
+      .catch((): boolean => false)
+      .then((has: boolean): void => {
+        if (has !== this.clipboardHasConf) {
+          this.clipboardHasConf = has;
+          this.rebuildFuncBtn();
+        }
+      });
+    const deadline: Promise<void> = new Promise<void>((resolve: () => void): void => {
+      setTimeout((): void => resolve(), 300);
+    });
+    return Promise.race<void>([read, deadline]);
+  }
   vpnEvent = WireGuard.event.subscribeVpnChange((params) => {
     LLog.info(TAG, `配置读取: ${JSON.stringify(params)}`)
     // 【仅显示同步，不控制开关】行开关唯一状态源是本地意图(StatusConfig)。
@@ -356,6 +406,9 @@ export struct WGMainView {
   })
 
   aboutToAppear(): void {
+    this.rebuildFuncBtn();
+    // 后台预热剪贴板识别态（不阻塞）：悬浮球点击时会再刷新保证标签准确
+    this.refreshClipboardConfState();
     this.vm.loadConfigs();
     WireGuard.event.publishVpnStatusQuery();
     // 运行状态条"收/发X前"滚动刷新 + 运行行流量文本节流刷新（仅页面可见期间计时）
@@ -527,8 +580,11 @@ export struct WGMainView {
       // .position({ x: '80%', y: '85%' }) // 右下角位置
       .hitTestBehavior(HitTestMode.Block) // 阻塞父组件事件（原Transparent被此处覆盖，属无效代码已去重）
       .onClick((event: ClickEvent) => {
-        animateToImmediately({ duration: 100 }, () => {
-          this.isShow = true;
+        // 开菜单前刷新剪贴板识别态（限时兜底），保证"从剪贴板读取"括号文案与剪贴板一致
+        this.refreshClipboardConfState().finally(() => {
+          animateToImmediately({ duration: 100 }, () => {
+            this.isShow = true;
+          })
         })
       })
       .bindMenu(this.isShow!!, this.funcBtn, {
