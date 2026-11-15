@@ -15,6 +15,7 @@
  */
 import { describe, it, expect } from '@ohos/hypium';
 import socket from '@ohos.net.socket';
+import connection from '@ohos.net.connection';
 import native from 'libwg_tunnel.so';
 import { DeviceRegisterConfig, StreamLogMessage, MessageType, StreamDirection }
   from '../../../main/ets/model/entity/napi_entity';
@@ -41,9 +42,10 @@ import { DeviceRegisterConfig, StreamLogMessage, MessageType, StreamDirection }
 
 // ===== 连接参数（按需修改；验证后 ENABLED 置回 false） =====
 const CONNECTIVITY_ENABLED = true;
-const SERVER_ENDPOINT_IP = '240e:390:2c6:9740::1'; // IPv6
+// 服务端地址运行时解析 DDNS 域名（家宽 IPv6 前缀重拨会变，硬编码必过期：
+// 曾因 9740 前缀过期导致本用例必失败，DDNS 实际已指向 a050 前缀）
+const SERVER_ENDPOINT_DOMAIN = 'leojay.synology.me';
 const SERVER_ENDPOINT_PORT = 51820;
-const SERVER_ENDPOINT_IS_IPV4 = false;
 const CLIENT_PRIVATE_KEY = 'MPsNSlpKkbGut9MQcMC7BK+lN6Fi0FMEqKv3uPf/gn4=';
 const SERVER_PUBLIC_KEY = 'tF5CRf7H617jkebpS4IsMjpV8gfWbOsJ8cGYZzp6K3Q=';
 
@@ -61,7 +63,26 @@ export default function deviceConnectivityTest() {
         return;
       }
 
-      // 1. 构造 DeviceRegisterConfig（napi WireGuardDevice 构造入参）
+      // 1. 运行时解析服务端地址（优先 IPv6；无 v6 出口的环境降级 v4）
+      let serverIp = '';
+      let serverIsIpv4 = false;
+      const addresses: Array<connection.NetAddress> =
+        await connection.getAddressesByName(SERVER_ENDPOINT_DOMAIN);
+      const ipv6 = addresses.find((a: connection.NetAddress) => a.family === 1);
+      const ipv4 = addresses.find((a: connection.NetAddress) => a.family === 0 && !!a.address);
+      if (ipv6?.address) {
+        serverIp = ipv6.address;
+      } else if (ipv4?.address) {
+        serverIp = ipv4.address;
+        serverIsIpv4 = true;
+      }
+      console.info(`${TAG} ${SERVER_ENDPOINT_DOMAIN} 解析=${serverIp || '无'}（v6优先）`);
+      if (!serverIp) {
+        console.info(`${TAG} [SKIP] 域名无可用解析（v6/v4 均无），跳过连通性断言`);
+        return;
+      }
+
+      // 2. 构造 DeviceRegisterConfig（napi WireGuardDevice 构造入参）
       const config: DeviceRegisterConfig = {
         device: {
           deviceName: 'arkts-connectivity-test',
@@ -70,7 +91,7 @@ export default function deviceConnectivityTest() {
         peers: [{
           publicKey: SERVER_PUBLIC_KEY,
           endpoint: {
-            address: { ip: SERVER_ENDPOINT_IP, isIpv4: SERVER_ENDPOINT_IS_IPV4 },
+            address: { ip: serverIp, isIpv4: serverIsIpv4 },
             port: SERVER_ENDPOINT_PORT,
           },
           allowedIps: [{ address: { ip: '10.0.0.0', isIpv4: true }, cidr: 24 }],
@@ -115,7 +136,7 @@ export default function deviceConnectivityTest() {
       console.info(`${TAG} [结果] stream事件=${streamEvents}，握手=${handshakeOk ? '成功' : '未完成'}`);
       if (!handshakeOk) {
         console.info(`${TAG} [诊断] 请检查：服务端在线？客户端公钥已注册？` +
-          `本环境到 ${SERVER_ENDPOINT_IP} 可达？（DevEco 模拟器为 IPv4-only NAT，无 IPv6 出口）`);
+          `本环境到 ${serverIp}（${SERVER_ENDPOINT_DOMAIN} 解析）可达？服务端公钥与本客户端密钥对匹配？`);
       }
       expect(handshakeOk).assertTrue();
 
