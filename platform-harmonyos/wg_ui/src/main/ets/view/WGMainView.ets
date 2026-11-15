@@ -23,7 +23,7 @@ import { QRCodeNewConfig, QRCodeNewConfig as QRCodeNewParams, QRCodeNewWGConfDia
 import { WGConf, WireGuard, vpnRunStatusState, VpnRunStatusState, VpnRunPhase, StreamLogMessage, VpnEventTag } from 'wg_tunnel';
 import { cardMaterial, floatingMaterial, supportsImmersiveMaterial } from '../ui/WGImmersiveMaterial';
 import { ReviewGuide } from '../model/ReviewGuideManager';
-import { openReviewAskDialog } from './ReviewAskDialogContent';
+import { common } from '@kit.AbilityKit';
 
 const TAG = "WG主页";
 
@@ -138,9 +138,9 @@ export struct WGMainViewNavDest {
   }
 
   /**
-   * VPN连接成功沿（非CONNECTED → CONNECTED）：延迟3秒评估好评轻询问。
-   * 延迟避开连接瞬间的状态条/UI变化；期间离开主页（导航到预览/设置等）
-   * 则本次不弹（连接计数已在管理器内+1，只跳过弹窗）。
+   * VPN连接成功沿（非CONNECTED → CONNECTED）：延迟3秒直接拉起系统评论弹窗。
+   * 频控完全交给系统官方策略（每版本一次/距上次评分满一年/弹窗次数上限，
+   * 配额尽自动拒绝）；延迟避开连接瞬间的UI变化；离开主页则本次不打扰。
    */
   @Monitor('vpnStatus.phase')
   onVpnPhaseChange(mon: IMonitor): void {
@@ -157,14 +157,14 @@ export struct WGMainViewNavDest {
     }
     this.reviewAskTimer = setTimeout((): void => {
       this.reviewAskTimer = undefined;
-      ReviewGuide.onVpnConnected()
-        .then((shouldAsk: boolean): void => {
-          if (shouldAsk && this.mainPageVisible) {
-            openReviewAskDialog(this.getUIContext());
-          }
-        })
+      if (!this.mainPageVisible) {
+        return;
+      }
+      const ui = this.getUIContext();
+      const abilityContext = ui.getHostContext() as common.UIAbilityContext;
+      ReviewGuide.requestComment(abilityContext, ui)
         .catch((e: BusinessError): void => {
-          LLog.warn(TAG, { error: e, message: '好评引导评估失败' });
+          LLog.warn(TAG, { error: e, message: '系统评论弹窗拉起失败' });
         });
     }, 3000);
   }
@@ -180,7 +180,7 @@ export struct WGMainViewNavDest {
         this.vm.nav = info.pathStack
       }
     })
-    // 主页可见性：好评轻询问只在主页前台时弹（被压栈期间 phase 沿到达也不打扰）
+    // 主页可见性：系统评论弹窗只在主页前台时拉起（被压栈期间 phase 沿到达也不打扰）
     .onShown(() => {
       this.mainPageVisible = true;
     })

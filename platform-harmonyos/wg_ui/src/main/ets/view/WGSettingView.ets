@@ -530,47 +530,6 @@ struct WGSettingView {
         .onClick(() => {
           this.vm.testCommentDialog(this.getUIContext());
         })
-
-        // 模拟连接成功：不真实连VPN，连接计数+1并按门槛当场弹轻询问
-        // （免真机连满3次，配合「重置好评引导状态」快速验证轻询问全流程）
-        Row() {
-          Column({ space: '2vp' }) {
-            Text('模拟连接成功(好评)')
-              .fontSize('16fp')
-            Text('连接计数+1，满足门槛当场弹轻询问；未满足toast当前进度')
-              .fontSize('12fp')
-              .fontColor($r('sys.color.font_tertiary'))
-          }
-          .alignItems(HorizontalAlign.Start)
-          .layoutWeight(1)
-
-          Blank()
-          SymbolGlyph($r('sys.symbol.chevron_right'))
-        }
-        .width('100%')
-        .onClick(() => {
-          this.vm.simulateReviewConnect(this.getUIContext());
-        })
-
-        // 好评引导状态重置：免真实连满3次，配合重开后验证轻询问全流程
-        Row() {
-          Column({ space: '2vp' }) {
-            Text('重置好评引导状态')
-              .fontSize('16fp')
-            Text('清空连接计数/询问配额/拒绝与完成标记')
-              .fontSize('12fp')
-              .fontColor($r('sys.color.font_tertiary'))
-          }
-          .alignItems(HorizontalAlign.Start)
-          .layoutWeight(1)
-
-          Blank()
-          SymbolGlyph($r('sys.symbol.arrow_2_circlepath'))
-        }
-        .width('100%')
-        .onClick(() => {
-          this.vm.resetReviewGuide(this.getUIContext());
-        })
       }
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
