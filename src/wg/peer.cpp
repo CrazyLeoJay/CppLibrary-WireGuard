@@ -198,9 +198,18 @@ namespace WireGuard {
 
         const auto msg = noiseSend.encodeHandshakeInitiation(senderIndex);
 
-        lastSentHandshake_ = now; // 更新最后发送时间
+        // lastSentHandshake_ 不在此更新：构造≠发出，发送失败不应消耗REKEY限速窗口
+        // （否则蜂窝未收敛期失败后还要白等5s才能重试）。发送成功后由 markHandshakeSent 更新。
         ++handshakeAttempts_; // 增加尝试次数
         return msg;
+    }
+
+    void Peer::markHandshakeSent() {
+        std::lock_guard<std::mutex> lock(handshakeMutex_);
+        lastSentHandshake_ = Clock::now();
+        // 会话状态此刻才降级为"等待握手响应"——write 失败路径不会调用本方法，
+        // 旧会话（若仍有效）保持可发数据，网络切换瞬断不再废掉健康会话
+        noiseSend.markHandshakeInitiationSent();
     }
 
     void Peer::verifyHandshakeInitiationResponse(const MessageResponse &msg) {

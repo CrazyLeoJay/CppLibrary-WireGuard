@@ -97,6 +97,8 @@ namespace WireGuard {
             // auto index = crypto::createIndex();
             const auto index = 0;
             msg = send.encodeHandshakeInitiation(index);
+            // 新契约：构造不置位，发送成功后才标记（测试模拟发送成功）
+            send.markHandshakeInitiationSent();
         } catch (const std::exception &e) {
             printf("exception client 加密失败: %s\n", e.what());
             throw e;
@@ -179,6 +181,8 @@ namespace WireGuard {
             // auto index = crypto::createIndex();
             auto index = 2;
             msg = send.encodeHandshakeInitiation(index);
+            // 新契约：构造不置位，发送成功后才标记（测试模拟发送成功）
+            send.markHandshakeInitiationSent();
         } catch (const std::exception &e) {
             printf("exception client 加密失败: %s\n", e.what());
             throw e;

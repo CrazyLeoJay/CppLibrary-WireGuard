@@ -28,6 +28,7 @@
 #define MAX_EVENTS           2
 
 #include <atomic>
+#include <mutex>
 #include <sys/socket.h>
 #include <sys/epoll.h>
 
@@ -54,6 +55,10 @@ namespace WireGuard {
         // epoll 事件数组，这里只监听两个 fd，所以大小为 2 足够
         // 实际应用中可根据需要调整
         epoll_event events[MAX_EVENTS]{};
+
+        /** fd 操作互斥：swapSocketFd（外部换fd）与 resetSocketFd（读线程自愈全量重建，
+         *  内部递归调用 initSocketStart）互斥，防止并发操作同一 epoll 实例互相失效 */
+        mutable std::recursive_mutex fdOpMutex_{};
 
     public:
         /**

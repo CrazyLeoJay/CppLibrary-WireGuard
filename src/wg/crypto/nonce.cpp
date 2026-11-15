@@ -421,8 +421,16 @@ namespace WireGuard {
             std::memset(msg.mac2, 0, COOKIE_LEN);
         }
 
-        state = NOISEState::send_created_handshake_initiation_msg;
+        // 状态置位不再在此处：发送成功后才调用 markHandshakeInitiationSent()。
+        // 原实现构造即置 state=send_created_handshake_initiation_msg，导致
+        // isCanSendData() 立即变 false——若随后 socket.write 失败（网络切换
+        // 瞬断 ENETUNREACH），会话被无谓降级而握手包根本没发出去。
         return msg;
+    }
+
+    void Noise::NOISESend::markHandshakeInitiationSent() {
+        std::lock_guard<std::mutex> lock(_noiseMutex);
+        state = NOISEState::send_created_handshake_initiation_msg;
     }
 
     void Noise::NOISESend::verifyHandshakeInitiationResponse(const MessageResponse &msg) const {
