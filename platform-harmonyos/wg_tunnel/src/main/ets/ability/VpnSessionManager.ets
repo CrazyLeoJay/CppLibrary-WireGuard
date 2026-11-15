@@ -40,6 +40,9 @@ import { VPNChangeHelperV2 } from './VPNChangeHelperV2';
 
 const TAG = "vpn_session"
 
+/** 链路异常分级恢复阈值：连续SOCKET_ERROR达到该次数（期间无成功入站）才升级整体重建 */
+const LINK_FAIL_ROAM_LIMIT = 3;
+
 export class VpnSessionManager {
   private vpnConnection?: VpnConnHelper;
   private currentConfig?: WGDeviceConfig;
@@ -49,8 +52,10 @@ export class VpnSessionManager {
   private isReconnecting: boolean = false;
   /** 重建（restart）全流程进行中：期间SOCKET_ERROR触发的重复重建直接忽略 */
   private isRestarting: boolean = false;
-  /** 上次重建发起时刻：SOCKET_ERROR→重建冷却窗口，防断网/网络切换竞态下的拆建churn */
+  /** 上次恢复动作（漫游/重建）发起时刻：SOCKET_ERROR触发的冷却窗口，防竞态churn */
   private lastRestartAt: number = 0;
+  /** 链路连续异常计数（SOCKET_ERROR递增，成功入站/建链成功清零）：分级恢复用 */
+  private linkFailCount: number = 0;
   private netConnection?: connection.NetConnection;
   /** 网络监听注册时刻：register后系统会立即回调当前网络（netAvailable/propertiesChange基线回调），
    *  非真实网络变化——窗口期内拒绝触发重建/漫游，避免刚建好的隧道立刻被拆建 */
@@ -274,6 +279,7 @@ export class VpnSessionManager {
         if (started) {
           // 重连后握手维护由C层心跳线程接管；重新注册网络监听
           LLog.info(TAG, this.hasDomainEndpoint ? "域名配置" : "非域名配置")
+          this.linkFailCount = 0;
           this.registerNetConnection();
           return;
         }
@@ -388,11 +394,12 @@ export class VpnSessionManager {
   private onStreamMessage(msg: StreamLogMessage): void {
     const direction = msg.direction == StreamDirection.RECEIVE ? "接收" : "发送";
     const mtype: string = WGTools.getMessageTypeDesc(msg.messageType);
-    LLog.info(TAG,
+    LLog.streamInfo(TAG,
       `Peer 数据流(index:${msg.peerIndex}/${mtype}/Result:${msg.success}) ${direction} length:${msg.sc.length}`);
     if (msg.messageType === MessageType.SOCKET_ERROR) {
-      // C层维护职责：链路故障已由C层判定，本层重建隧道（带门控防断网/竞态churn）
-      LLog.warn(TAG, `收到Socket链路异常事件：${msg.msg}，评估是否重建隧道`);
+      // C层维护职责：链路故障上报，分级恢复（真机实测：网络切换瞬断的
+      // sendto ENETUNREACH(101) 也走这里，直接整体重建会把系统VPN拆掉）
+      LLog.warn(TAG, `收到Socket链路异常事件：${msg.msg}，评估分级恢复`);
       WireGuard.event.publishVpnStreamLogs(msg);
       if (this.isReconnecting || this.isRestarting) {
         // 漫游/重建已在进行，本事件多为旧socket的余波，忽略
@@ -401,16 +408,37 @@ export class VpnSessionManager {
       }
       if (!connection.hasDefaultNetSync()) {
         // 全部网络已断（如关WiFi且无流量）：拆了也建不起来，保持现状等netAvailable恢复
-        LLog.warn(TAG, '当前无默认网络，跳过重建，等待网络恢复');
+        LLog.warn(TAG, '当前无默认网络，跳过恢复动作，等待网络恢复');
         return;
       }
       if (Date.now() - this.lastRestartAt < 15000) {
-        // 重建冷却窗口：网络切换竞态下SOCKET_ERROR可能连续到达，避免拆建churn
-        LLog.info(TAG, '重建冷却窗口内，跳过本次触发');
+        // 恢复动作冷却窗口：网络切换竞态下SOCKET_ERROR可能连续到达，避免拆建churn
+        LLog.info(TAG, '恢复动作冷却窗口内，跳过本次触发');
         return;
       }
-      this.restart();
+      // 分级恢复：网络切换类瞬断优先轻量漫游（仅换socket fd，会话/TUN/系统VPN
+      // 全保留，网络收敛后WireGuard自动从新网络源地址恢复握手）；连续异常
+      // （连续SOCKET_ERROR且期间无成功入站）才升级整体重建
+      this.linkFailCount++;
+      this.lastRestartAt = Date.now();
+      if (this.linkFailCount < LINK_FAIL_ROAM_LIMIT) {
+        LLog.info(TAG, `链路异常第${this.linkFailCount}次，优先轻量漫游（不拆VPN）`);
+        this.swapSocketForRoam()
+          .catch((e: BusinessError): void => {
+            // vpnConnection为空等场景无轻量漫游可言，直接整体重建
+            LLog.warn(TAG, { error: e, message: '轻量漫游失败，转整体重建' });
+            this.linkFailCount = LINK_FAIL_ROAM_LIMIT;
+            this.restart();
+          });
+      } else {
+        LLog.warn(TAG, `链路异常连续${this.linkFailCount}次（期间无成功入站），升级整体重建`);
+        this.restart();
+      }
       return;
+    }
+    // 成功入站（对端真实回包）= 链路健康实锤，分级恢复计数清零
+    if (msg.direction == StreamDirection.RECEIVE && msg.success) {
+      this.linkFailCount = 0;
     }
     WireGuard.event.publishVpnStreamLogs(msg);
   }
