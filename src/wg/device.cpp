@@ -583,7 +583,7 @@ namespace WireGuard {
             // 当前不可发送，则表示握手还未成功，加入消息队列 并去请求握手
             try {
                 LOG_WARN("peer还未准备好，保存请求，并触发握手协议");
-                cacheSendPacketAndPeerInit(peer, std::vector<uint8_t>(*data, readLen));
+                cacheSendPacketAndPeerInit(peer, std::vector<uint8_t>(data, data + readLen));
             } catch (const std::exception &e2) {
                 //                LOG_ERROR("发起握手失败 msg: %{public}s", e2.what());
             }
@@ -597,7 +597,7 @@ namespace WireGuard {
             LOG_WARN("加密前异常: %{public}s", e.what());
             try {
                 LOG_WARN("发起握手");
-                cacheSendPacketAndPeerInit(peer, std::vector<uint8_t>(*data, readLen));
+                cacheSendPacketAndPeerInit(peer, std::vector<uint8_t>(data, data + readLen));
             } catch (const std::exception &e2) {
                 LOG_ERROR("发起握手失败 msg: %{public}s", e2.what());
             }
@@ -612,7 +612,7 @@ namespace WireGuard {
             LOG_WARN("加密数据包异常，msg：%{public}s", e.what());
             try {
                 LOG_WARN("重新握手！");
-                cacheSendPacketAndPeerInit(peer, std::vector<uint8_t>(*data, readLen));
+                cacheSendPacketAndPeerInit(peer, std::vector<uint8_t>(data, data + readLen));
             } catch (const std::exception &e) {
                 LOG_WARN("发起握手失败 e=%{public}s", e.what());
             }
