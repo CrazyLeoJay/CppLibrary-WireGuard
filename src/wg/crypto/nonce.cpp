@@ -451,67 +451,74 @@ namespace WireGuard {
         if (state != NOISEState::send_created_handshake_initiation_msg) {
             throw WGException("必须在发送握手请求后才能处理响应，应该重新握手");
         }
+        // 在副本上演算，校验通过才写回：失败的响应（例如更早一个握手请求的迟到响应）
+        // 不得污染在途握手的 hash/chain_key，否则随后到达的正确响应也无法通过校验
+        Hash next_hash = hash;
+        ChainKey next_chain_key = chain_key;
         Logs::print_space([&]() {
-            crypto::printHashChainKey(hash, chain_key, "开始验证握手响应", [](const std::string &log) {
+            crypto::printHashChainKey(next_hash, next_chain_key, "开始验证握手响应", [](const std::string &log) {
                 LOG_DEBUG("%{public}s", log.c_str());
             });
         });
-        // 记录当前索引（需要转换为本地字节序）
-        remote_index = ntohl(msg.senderIndex);
 
         // e: 读取临时公钥（服务端的临时公钥）
         PublicKey e;
         memcpy(e.data(), msg.ephemeral, PUBLIC_KEY_LEN);
-        hash = crypto::mixHash(hash, msg.ephemeral, PUBLIC_KEY_LEN);
-        crypto::kdf(chain_key, chain_key, msg.ephemeral, PUBLIC_KEY_LEN);
+        next_hash = crypto::mixHash(next_hash, msg.ephemeral, PUBLIC_KEY_LEN);
+        crypto::kdf(next_chain_key, next_chain_key, msg.ephemeral, PUBLIC_KEY_LEN);
         Logs::print_space([&]() {
             crypto::printHashChainKey(
-                hash, chain_key, "混合临公钥 :" + crypto::bin2B64(e.data(), e.size()),
+                next_hash, next_chain_key, "混合临公钥 :" + crypto::bin2B64(e.data(), e.size()),
                 [](const std::string &log) { LOG_DEBUG("%{public}s", log.c_str()); }
             );
         });
         // ee: DH(e_local, e_remote)
         //  使用本地的 临时私钥（握手时生成） 和 对方的临时公钥
         const SymmetricKey e_dh1 = crypto::dh(ephemeral_private_key, e);
-        crypto::kdf(chain_key, chain_key, e_dh1.data(), PUBLIC_KEY_LEN);
+        crypto::kdf(next_chain_key, next_chain_key, e_dh1.data(), PUBLIC_KEY_LEN);
         Logs::print_space([&]() {
             const auto logStr = std::string("混合本地临私钥 和 对方临时公钥") +
                                 "\nlocal ephemeral private key: " + crypto::bin32Array2Base64(ephemeral_private_key) +
                                 "\nremote ephemeral public key: " + crypto::bin32Array2Base64(e);
-            crypto::printHashChainKey(hash, chain_key, logStr, [](const std::string &log) {
+            crypto::printHashChainKey(next_hash, next_chain_key, logStr, [](const std::string &log) {
                 LOG_DEBUG("%{public}s", log.c_str());
             });
         });
         // se: DH(s_local, e_remote)
         //  使用本地的 本地私钥 和 对方的临时公钥
         const auto e_dh2 = crypto::dh(local_private, e);
-        crypto::kdf(chain_key, chain_key, e_dh2.data(), PUBLIC_KEY_LEN);
+        crypto::kdf(next_chain_key, next_chain_key, e_dh2.data(), PUBLIC_KEY_LEN);
         Logs::print_space([&]() {
             const auto logStr = std::string("混合本地私钥 和 对方临时公钥") +
                                 "\nlocal           private key: " + crypto::bin32Array2Base64(local_private) +
                                 "\nremote ephemeral public key: " + crypto::bin32Array2Base64(e);
-            crypto::printHashChainKey(hash, chain_key, logStr, [](const std::string &log) {
+            crypto::printHashChainKey(next_hash, next_chain_key, logStr, [](const std::string &log) {
                 LOG_DEBUG("%{public}s", log.c_str());
             });
         });
         // 计算 预共享密钥 并混入chain_key
         SymmetricKey temp2; // 用于更新哈希
         SymmetricKey key; // 用于解密
-        crypto::kdf3(chain_key, temp2, key, chain_key, pre_shared_key.data(), SYMMETRIC_KEY_LEN);
-        hash = crypto::mixHash(hash, temp2.data(), temp2.size());
+        crypto::kdf3(next_chain_key, temp2, key, next_chain_key, pre_shared_key.data(), SYMMETRIC_KEY_LEN);
+        next_hash = crypto::mixHash(next_hash, temp2.data(), temp2.size());
         Logs::print_space([&]() {
             crypto::printHashChainKey(
-                hash, chain_key,
+                next_hash, next_chain_key,
                 "派生公钥，并加入预共享密钥 " + crypto::bin2B64(pre_shared_key.data(), SYMMETRIC_KEY_LEN),
                 [](const std::string &log) { LOG_DEBUG("%{public}s", log.c_str()); }
             );
             LOG_DEBUG("解密密钥：%{public}s", crypto::bin2B64(key.data(), SYMMETRIC_KEY_LEN).c_str());
         });
 
-        // 解密空数据
-        crypto::decodeAEAD(key, 0, msg.encryptedNothing, sizeof(msg.encryptedNothing), &hash);
+        // 解密空数据（失败会抛异常：此时成员尚未被改动）
+        crypto::decodeAEAD(key, 0, msg.encryptedNothing, sizeof(msg.encryptedNothing), &next_hash);
         Logs::print_space([&]() { LOG_DEBUG("解密成功："); });
 
+        // 校验通过，写回
+        // 记录当前索引（需要转换为本地字节序）
+        remote_index = ntohl(msg.senderIndex);
+        hash = next_hash;
+        chain_key = next_chain_key;
         state = send_consume_handshake_response_msg;
         Logs::print_space([&]() { LOG_DEBUG("InitiationResponse 验证完成"); });
     }

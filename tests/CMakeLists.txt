@@ -34,6 +34,9 @@ add_executable(test_main test_main.cpp
         test_byteorder.cpp
         test_conf_corpus.cpp
         test_device_connectivity.cpp
+        test_mesh_relay.cpp
+        test_handshake_guards.cpp
+        test_mesh_perf.cpp
 )
 
 # 链接被测库 + GTest 主函数 + fmt库
@@ -47,6 +50,10 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
 target_compile_definitions(${PROJECT_NAME} PRIVATE TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/resources")
 
 # === 关键：自动发现并注册所有 TEST() ===
+# 网络类用例（组网中继/握手回归/性能）各自绑定固定本机端口，并行执行会互相干扰，统一串行
 include(GoogleTest)
-gtest_discover_tests(test_main)
+gtest_discover_tests(test_main PROPERTIES RUN_SERIAL TRUE)
+
+# 真实 TUN 集成测试工具（默认不参与构建）
+add_subdirectory(integration)
 

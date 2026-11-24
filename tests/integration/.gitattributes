@@ -1,0 +1,2 @@
+# 容器内执行的脚本必须保持 LF：仓库开着 core.autocrlf，Windows 检出时不得转成 CRLF
+*.sh text eol=lf

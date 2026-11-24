@@ -31,6 +31,7 @@
 #include "tools.h"
 #include <cerrno>
 #include <cstddef>
+#include <poll.h>
 #include <utility>
 #include <unistd.h>
 #include <sys/socket.h>
@@ -96,6 +97,9 @@ namespace WireGuard {
         LOG_INFO("device close 通知停止所有任务");
         isRunning.store(false, std::memory_order_release);
         isSocketRunning.store(false, std::memory_order_release);
+        // 置位 tun 循环退出标记：close 原本不置位它，tun 读线程只能依赖
+        // read 唤醒（真实 tun 由宿主拆网卡兜底，socketpair 等 fake fd 会永久阻塞）
+        isLoopTunRunning.store(false, std::memory_order_release);
         pipWaitForHeartbeatTask.notify(); // 通知心跳任务停止阻塞
         socket.close(); // 关闭 socket
 
@@ -579,7 +583,7 @@ namespace WireGuard {
             // 当前不可发送，则表示握手还未成功，加入消息队列 并去请求握手
             try {
                 LOG_WARN("peer还未准备好，保存请求，并触发握手协议");
-                cacheSendPacketAndPeerInit(peer, std::vector<uint8_t>(*data, readLen));
+                cacheSendPacketAndPeerInit(peer, std::vector<uint8_t>(data, data + readLen));
             } catch (const std::exception &e2) {
                 //                LOG_ERROR("发起握手失败 msg: %{public}s", e2.what());
             }
@@ -593,7 +597,7 @@ namespace WireGuard {
             LOG_WARN("加密前异常: %{public}s", e.what());
             try {
                 LOG_WARN("发起握手");
-                cacheSendPacketAndPeerInit(peer, std::vector<uint8_t>(*data, readLen));
+                cacheSendPacketAndPeerInit(peer, std::vector<uint8_t>(data, data + readLen));
             } catch (const std::exception &e2) {
                 LOG_ERROR("发起握手失败 msg: %{public}s", e2.what());
             }
@@ -608,7 +612,7 @@ namespace WireGuard {
             LOG_WARN("加密数据包异常，msg：%{public}s", e.what());
             try {
                 LOG_WARN("重新握手！");
-                cacheSendPacketAndPeerInit(peer, std::vector<uint8_t>(*data, readLen));
+                cacheSendPacketAndPeerInit(peer, std::vector<uint8_t>(data, data + readLen));
             } catch (const std::exception &e) {
                 LOG_WARN("发起握手失败 e=%{public}s", e.what());
             }
@@ -616,7 +620,18 @@ namespace WireGuard {
         }
     }
 
-    ssize_t Device::readFromLocal(uint8_t *buf, size_t len) const { return read(tunFd, buf, len); }
+    ssize_t Device::readFromLocal(uint8_t *buf, size_t len) const {
+        // 先有界等待再读：读线程阻塞在 read 里时只有来包才会醒来，而真实 tun 无法从外部打断，
+        // close() 置位退出标记后要等到下一个包才能 join。最多等 200ms 即以 EAGAIN 返回，
+        // 循环得以重新检查运行标记，真实 tun 上也能在一至两个等待周期内干净退出
+        const int fd = static_cast<int>(tunFd.load());
+        pollfd pfd{fd, POLLIN, 0};
+        if (poll(&pfd, 1, 200) <= 0) {
+            errno = EAGAIN;
+            return -1;
+        }
+        return read(fd, buf, len);
+    }
 
     void Device::socketListenerMessage(
         const MessageType &type, const char *data, const size_t &len, const Endpoint &endpoint
@@ -784,15 +799,21 @@ namespace WireGuard {
         }
         auto *msg = reinterpret_cast<const MessageCookie *>(data);
 
-        std::lock_guard<std::mutex> guard(_indexMutex);
-
-        // 根据 receiver_index 查找发起方 Peer（需要转换为本地字节序）
-        const uint32_t receiverIndex = ntohl(msg->receiverIndex);
-        if (_receiverIndexPeers.find(receiverIndex) == _receiverIndexPeers.end()) {
-            throw WGException("未找到远端Peer");
+        // 【死锁修复】_indexMutex 只保护索引表查找，cookie 处理与重发握手必须在锁外：
+        // sendInitiation→createNewIndex 会再次加 _indexMutex，同线程对非递归 mutex 双重
+        // 加锁即自死锁——读线程永久卡死并持有该锁，心跳线程的 indexMapClear 与 close()
+        // 随之全部阻塞（隧道假死且关不掉）
+        std::shared_ptr<Peer> currentPeer;
+        {
+            const std::lock_guard<std::mutex> guard(_indexMutex);
+            // 根据 receiver_index 查找发起方 Peer（需要转换为本地字节序）
+            const uint32_t receiverIndex = ntohl(msg->receiverIndex);
+            const auto it = _receiverIndexPeers.find(receiverIndex);
+            if (it == _receiverIndexPeers.end()) {
+                throw WGException("未找到远端Peer");
+            }
+            currentPeer = it->second; // 拷出 shared_ptr，锁外使用期间 Peer 存活
         }
-        // 获取到当前 peer
-        const std::shared_ptr<Peer> currentPeer = _receiverIndexPeers[receiverIndex];
         currentPeer->addRxBytes(len);
         // 发送数据流日志
         printStreamLog(currentPeer, MessageType::HANDSHAKE_COOKIE, StreamLog::RECEIVE, len);
@@ -899,45 +920,52 @@ namespace WireGuard {
     }
 
     void Device::sendInitiation(const std::shared_ptr<Peer> &peer, const bool &force) {
-        // 先设置当前设备为发起端
-        // 如果发送握手协议，则需要设置为true
-        peer->setIAmInitiator(true);
-
+        // 角色切换（setIAmInitiator）在 socket.write 成功之后才做，见函数末尾：
+        // 限频、空端点、发送失败三条路径都没有真正发出握手包，不得改变对端角色
         // 配置 peer 索引
         const auto index = createNewIndex(peer);
         const auto msg = peer->createHandshakeInitiation(index, force);
-        const auto endpoint = peer->getEndpoint();
+        ssize_t result = -1;
+        try {
+            const auto endpoint = peer->getEndpoint();
 
-        LOG_INFO(
-            "发送握手请求到：%{public}s:%{public}d  %{public}s, msg_size=%{public}zu",
-            endpoint.address.toIpStr().c_str(), endpoint.port, endpoint.address.toIpHex().c_str(), sizeof(msg)
-        );
+            LOG_INFO("发送握手请求到：%{public}s:%{public}d  %{public}s, msg_size=%{public}zu",
+                     endpoint.address.toIpStr().c_str(), endpoint.port, endpoint.address.toIpHex().c_str(),
+                     sizeof(msg));
 
-        if (endpoint.port == 0) {
-            std::string str = "Peer(index=" + std::to_string(peer->getIndex()) + ") ";
-            str +=
-                    "端点为空（" + endpoint.address.toIpStr() + ":" + std::to_string(endpoint.port) + "），跳过握手发送。";
-            str += "请确认是否已收到对端握手包或是否配置了 Endpoint";
-            printStreamLogThrow(peer, MessageType::HANDSHAKE_INITIATION, StreamLog::SEND, sizeof(msg), str);
-            LOG_WARN("%{public}s", str.c_str());
-            return;
+            if (endpoint.port == 0) {
+                std::string str = "Peer(index=" + std::to_string(peer->getIndex()) + ") ";
+                str += "端点为空（" + endpoint.address.toIpStr() + ":" + std::to_string(endpoint.port) +
+                       "），跳过握手发送。";
+                str += "请确认是否已收到对端握手包或是否配置了 Endpoint";
+                printStreamLogThrow(peer, MessageType::HANDSHAKE_INITIATION, StreamLog::SEND, sizeof(msg), str);
+                LOG_WARN("%{public}s", str.c_str());
+                peer->markHandshakeNotSent(); // 握手包没有发出：解除在途拦截
+                return;
+            }
+
+            LOG_INFO("握手消息内容 - header.type=%hhu, senderIndex=%u, msg_size=%zu", msg.header.type,
+                     ntohl(msg.senderIndex), sizeof(msg));
+            result = socket.write(&msg, sizeof(msg), endpoint);
+            if (result < 0) {
+                std::string error;
+                error += "握手信息发送失败！目标=" + endpoint.address.toIpStr() + ":" + std::to_string(endpoint.port) +
+                         ", ";
+                error.append("errno=%d, err=%s", errno, *strerror(errno));
+                printStreamLogThrow(peer, MessageType::HANDSHAKE_INITIATION, StreamLog::SEND, sizeof(msg), error);
+                throw WGException(error);
+            }
+        } catch (...) {
+            // 构造之后、发出之前失败（含 socket.write 抛出）：解除在途拦截后原样抛出，
+            // 不占用限速窗口——旧会话保持可用
+            peer->markHandshakeNotSent();
+            throw;
         }
-
-        LOG_INFO(
-            "握手消息内容 - header.type=%hhu, senderIndex=%u, msg_size=%zu", msg.header.type, ntohl(msg.senderIndex),
-            sizeof(msg)
-        );
-        const auto result = socket.write(&msg, sizeof(msg), endpoint);
-        if (result < 0) {
-            std::string error;
-            error +=
-                    "握手信息发送失败！目标=" + endpoint.address.toIpStr() + ":" + std::to_string(endpoint.port) + ", ";
-            error.append("errno=%d, err=%s", errno, *strerror(errno));
-            printStreamLogThrow(peer, MessageType::HANDSHAKE_INITIATION, StreamLog::SEND, sizeof(msg), error);
-            throw WGException(error);
-        }
-        // 发送成功才标记会话进入"等待握手响应"（限速时刻/状态降级都在这一步）：
-        // 失败路径不标记，旧会话保持可用——网络切换瞬断不再废掉健康会话
+        // 发送成功才切换为发起端，并标记会话进入"等待握手响应"（角色/限速时刻/状态降级
+        // 都在这一步）：失败路径不切换、不标记，旧会话保持可用——网络切换瞬断不再废掉
+        // 健康会话。响应端一旦被误标为发起端，isCanSendData() 查的是没有会话的发送侧，
+        // 出包会被判"未就绪"而进缓存
+        peer->setIAmInitiator(true);
         peer->markHandshakeSent();
         peer->addTxBytes(sizeof(msg));
         LOG_INFO("握手请求发送成功，result=%{public}zd", result);

@@ -25,6 +25,9 @@
 #include "WGException.h"
 
 namespace WireGuard {
+    // C++14：类内 static constexpr 成员被按引用使用时需要类外定义
+    constexpr size_t Peer::kMaxStagedPackets;
+
     Peer::Peer(size_t index, const ContentKey &content_key, const PeerConfig &config)
         : index(index), content_key(content_key), config(config), endpoint(config.endpoint) {
     }
@@ -138,6 +141,11 @@ namespace WireGuard {
 
     void Peer::queuePacket(std::vector<uint8_t> packet) {
         std::lock_guard<std::mutex> guard(mutex_);
+        // 超出上限丢最旧：对端不可达时握手迟迟不完成，出站包会一直堆在这里，
+        // 没有上限则内存随流量无界增长
+        while (stagedPackets_.size() >= kMaxStagedPackets) {
+            stagedPackets_.pop();
+        }
         stagedPackets_.push(std::move(packet)); // 加入等待队列
     }
 
@@ -196,6 +204,17 @@ namespace WireGuard {
             }
         }
 
+        // 在途拦截：上一个握手请求已构造、但还没确认是否发出，不重复发起。
+        // 限速时刻在"发送成功后"才更新（见下），构造与发出之间存在窗口——心跳线程与
+        // tun 线程（缓存包触发握手）会同时各发出一个握手请求，对端的两个响应在本端
+        // 都无法通过校验，首个握手整体作废。带超时上限：即使某条路径漏掉回执，
+        // 最迟一个限频窗口后也能重试。发出成功（markHandshakeSent）或确认没有发出
+        // （markHandshakeNotSent）时清除。
+        if (isHandshakeInitiationInFlightUnlocked()) {
+            throw WGException("握手请求正在发出");
+        }
+        lastCreatedHandshake_ = now;
+
         const auto msg = noiseSend.encodeHandshakeInitiation(senderIndex);
 
         // lastSentHandshake_ 不在此更新：构造≠发出，发送失败不应消耗REKEY限速窗口
@@ -204,15 +223,40 @@ namespace WireGuard {
         return msg;
     }
 
+    bool Peer::isHandshakeInitiationInFlightUnlocked() const {
+        return Clock::now() - lastCreatedHandshake_ < std::chrono::nanoseconds(REKEY_TIMEOUT);
+    }
+
+    bool Peer::awaitHandshakeInitiationOutcome() const {
+        std::unique_lock<std::mutex> lock(handshakeMutex_);
+        return handshakeOutcomeCv_.wait_for(lock, std::chrono::milliseconds(200),
+                                            [this] { return !isHandshakeInitiationInFlightUnlocked(); });
+    }
+
     void Peer::markHandshakeSent() {
-        std::lock_guard<std::mutex> lock(handshakeMutex_);
-        lastSentHandshake_ = Clock::now();
-        // 会话状态此刻才降级为"等待握手响应"——write 失败路径不会调用本方法，
-        // 旧会话（若仍有效）保持可发数据，网络切换瞬断不再废掉健康会话
-        noiseSend.markHandshakeInitiationSent();
+        {
+            std::lock_guard<std::mutex> lock(handshakeMutex_);
+            lastSentHandshake_ = Clock::now();
+            lastCreatedHandshake_ = Clock::time_point(); // 已确认发出：之后由 lastSentHandshake_ 限频
+            // 会话状态此刻才降级为"等待握手响应"——write 失败路径不会调用本方法，
+            // 旧会话（若仍有效）保持可发数据，网络切换瞬断不再废掉健康会话
+            noiseSend.markHandshakeInitiationSent();
+        }
+        handshakeOutcomeCv_.notify_all(); // 锁外通知：等待中的读线程醒来即可拿到锁
+    }
+
+    void Peer::markHandshakeNotSent() {
+        {
+            const std::lock_guard<std::mutex> lock(handshakeMutex_);
+            // 握手包没有发出：解除在途拦截；不占用限频窗口（旧会话保持可用）
+            lastCreatedHandshake_ = Clock::time_point();
+        }
+        handshakeOutcomeCv_.notify_all();
     }
 
     void Peer::verifyHandshakeInitiationResponse(const MessageResponse &msg) {
+        // 应答可能先于发送线程的状态标记到达：先等在途的握手请求落地，再按状态校验
+        awaitHandshakeInitiationOutcome();
         std::lock_guard<std::mutex> lock(handshakeMutex_);
         noiseSend.verifyHandshakeInitiationResponse(msg);
         lastReceivedHandshake_ = Clock::now();
@@ -237,6 +281,8 @@ namespace WireGuard {
     }
 
     void Peer::handleCookie(const MessageCookie &msg) const {
+        // Cookie 应答同样可能先于发送线程的状态标记到达：先等在途的握手请求落地
+        awaitHandshakeInitiationOutcome();
         std::lock_guard<std::mutex> guard(handshakeMutex_);
         noiseSend.decryptCookie(msg);
     }

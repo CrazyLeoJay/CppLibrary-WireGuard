@@ -105,7 +105,9 @@ namespace WireGuard {
 
         // 生成cookie消息
         MessageCookie cookieMsg{};
-        cookieMsg.receiverIndex = htonl(msg.senderIndex);
+        // 原样复制对端握手请求的 senderIndex（收到的已是网络字节序）：此前误用 htonl 再转一次，
+        // 字节序被翻转，对端按 receiverIndex 找不到对应的握手
+        cookieMsg.receiverIndex = msg.senderIndex;
         // cookieMsg.nonce
         crypto::randombytes(cookieMsg.nonce, NONCE_LEN);
         Logs::print_space([&]() { LOG_DEBUG("生成NONE，开始将Cookie加密入消息"); });
