@@ -914,10 +914,8 @@ namespace WireGuard {
     }
 
     void Device::sendInitiation(const std::shared_ptr<Peer> &peer, const bool &force) {
-        // 先设置当前设备为发起端
-        // 如果发送握手协议，则需要设置为true
-        peer->setIAmInitiator(true);
-
+        // 角色切换（setIAmInitiator）在 socket.write 成功之后才做，见函数末尾：
+        // 限频、空端点、发送失败三条路径都没有真正发出握手包，不得改变对端角色
         // 配置 peer 索引
         const auto index = createNewIndex(peer);
         const auto msg = peer->createHandshakeInitiation(index, force);
@@ -951,8 +949,11 @@ namespace WireGuard {
             printStreamLogThrow(peer, MessageType::HANDSHAKE_INITIATION, StreamLog::SEND, sizeof(msg), error);
             throw WGException(error);
         }
-        // 发送成功才标记会话进入"等待握手响应"（限速时刻/状态降级都在这一步）：
-        // 失败路径不标记，旧会话保持可用——网络切换瞬断不再废掉健康会话
+        // 发送成功才切换为发起端，并标记会话进入"等待握手响应"（角色/限速时刻/状态降级
+        // 都在这一步）：失败路径不切换、不标记，旧会话保持可用——网络切换瞬断不再废掉
+        // 健康会话。响应端一旦被误标为发起端，isCanSendData() 查的是没有会话的发送侧，
+        // 出包会被判"未就绪"而进缓存
+        peer->setIAmInitiator(true);
         peer->markHandshakeSent();
         peer->addTxBytes(sizeof(msg));
         LOG_INFO("握手请求发送成功，result=%{public}zd", result);
