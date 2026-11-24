@@ -799,15 +799,21 @@ namespace WireGuard {
         }
         auto *msg = reinterpret_cast<const MessageCookie *>(data);
 
-        std::lock_guard<std::mutex> guard(_indexMutex);
-
-        // 根据 receiver_index 查找发起方 Peer（需要转换为本地字节序）
-        const uint32_t receiverIndex = ntohl(msg->receiverIndex);
-        if (_receiverIndexPeers.find(receiverIndex) == _receiverIndexPeers.end()) {
-            throw WGException("未找到远端Peer");
+        // 【死锁修复】_indexMutex 只保护索引表查找，cookie 处理与重发握手必须在锁外：
+        // sendInitiation→createNewIndex 会再次加 _indexMutex，同线程对非递归 mutex 双重
+        // 加锁即自死锁——读线程永久卡死并持有该锁，心跳线程的 indexMapClear 与 close()
+        // 随之全部阻塞（隧道假死且关不掉）
+        std::shared_ptr<Peer> currentPeer;
+        {
+            const std::lock_guard<std::mutex> guard(_indexMutex);
+            // 根据 receiver_index 查找发起方 Peer（需要转换为本地字节序）
+            const uint32_t receiverIndex = ntohl(msg->receiverIndex);
+            const auto it = _receiverIndexPeers.find(receiverIndex);
+            if (it == _receiverIndexPeers.end()) {
+                throw WGException("未找到远端Peer");
+            }
+            currentPeer = it->second; // 拷出 shared_ptr，锁外使用期间 Peer 存活
         }
-        // 获取到当前 peer
-        const std::shared_ptr<Peer> currentPeer = _receiverIndexPeers[receiverIndex];
         currentPeer->addRxBytes(len);
         // 发送数据流日志
         printStreamLog(currentPeer, MessageType::HANDSHAKE_COOKIE, StreamLog::RECEIVE, len);
