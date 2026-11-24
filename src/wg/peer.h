@@ -28,6 +28,7 @@
 #include "crypto/nonce.h"
 #include "keypair.h"
 #include "entity.h"
+#include <condition_variable>
 #include <queue>
 #include <stdint.h>
 #include "version.h"
@@ -57,6 +58,8 @@ namespace WireGuard {
 
         bool initialized = false;
         mutable std::mutex handshakeMutex_;
+        // 握手请求发出结果（已发出/未发出）的通知：读线程处理握手响应、Cookie 应答前等待在途握手请求落地
+        mutable std::condition_variable handshakeOutcomeCv_;
         mutable std::mutex mutex_;
         Endpoint endpoint;
         std::atomic<bool> iAmInitiator{true};
@@ -72,6 +75,12 @@ namespace WireGuard {
         // ========== 时间戳（用于超时和保活检测） ==========
         // 这里会给一些时间的初始值减去一些时间，防止因为时间戳，导致初始信息无法发出
         TimePoint lastSentHandshake_{Clock::now() - std::chrono::seconds(30)}; // 最后一次发送握手消息的时间
+        // 最近一次"握手请求已构造"的时刻；time_point() 表示没有在途的握手构造。
+        // 只用于拦截并发重复发起（见 createHandshakeInitiation），不参与发送限频
+        TimePoint lastCreatedHandshake_{}; // 最后一次构造握手消息的时间（在途拦截）
+
+        /** 是否有握手请求在途（已构造、尚未确认是否发出）。调用方须持有 handshakeMutex_ */
+        bool isHandshakeInitiationInFlightUnlocked() const;
         TimePoint lastReceivedHandshake_{Clock::now() - std::chrono::seconds(30)}; // 最后一次接收握手消息的时间
         TimePoint lastDataSent_{Clock::now()}; // 最后一次发送数据的时间
         TimePoint lastDataReceived_{Clock::now()}; // 最后一次接收数据的时间
@@ -101,6 +110,8 @@ namespace WireGuard {
          * 这是 WireGuard 握手的第一个消息（类型 1）
          *
          * 使用clientConfig 获取本地公钥和私钥
+         * 上一个握手请求尚在发出过程中（已构造、未确认是否发出）时同样抛出异常，
+         * 避免并发重复发起。
          * @return bool 成功返回 true，失败返回 false
          */
         MessageInitiation createHandshakeInitiation(const uint32_t &senderIndex, const bool &force = false);
@@ -110,6 +121,21 @@ namespace WireGuard {
          * 必须在 socket.write 成功后调用；失败路径不调用，旧会话保持可用。
          */
         void markHandshakeSent();
+
+        /**
+         * 标记握手发起包"最终没有发出"（空端点被跳过 / socket.write 失败）：
+         * 解除在途拦截，下一次发起不必等待，也不占用限速窗口。
+         */
+        void markHandshakeNotSent();
+
+        /**
+         * 等待在途的握手请求落地（已发出或确认没有发出），读线程在处理握手响应/Cookie 应答前调用。
+         * 握手包从 socket.write 发出到 markHandshakeSent 之间，对端的应答可能已经到达读线程
+         * （sendto 唤醒对端后发送线程常被抢占）；此时直接按状态校验会把应答丢弃，只能再等一个
+         * 限频窗口重试。最多等待 200ms。
+         * @return true = 已无在途握手请求；false = 等待超时（调用方按原状态处理）
+         */
+        bool awaitHandshakeInitiationOutcome() const;
 
         /**
          * 验证握手响应是否合法 不合法会抛出异常需要处理

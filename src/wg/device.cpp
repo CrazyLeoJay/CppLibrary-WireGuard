@@ -925,35 +925,41 @@ namespace WireGuard {
         // 配置 peer 索引
         const auto index = createNewIndex(peer);
         const auto msg = peer->createHandshakeInitiation(index, force);
-        const auto endpoint = peer->getEndpoint();
+        ssize_t result = -1;
+        try {
+            const auto endpoint = peer->getEndpoint();
 
-        LOG_INFO(
-            "发送握手请求到：%{public}s:%{public}d  %{public}s, msg_size=%{public}zu",
-            endpoint.address.toIpStr().c_str(), endpoint.port, endpoint.address.toIpHex().c_str(), sizeof(msg)
-        );
+            LOG_INFO("发送握手请求到：%{public}s:%{public}d  %{public}s, msg_size=%{public}zu",
+                     endpoint.address.toIpStr().c_str(), endpoint.port, endpoint.address.toIpHex().c_str(),
+                     sizeof(msg));
 
-        if (endpoint.port == 0) {
-            std::string str = "Peer(index=" + std::to_string(peer->getIndex()) + ") ";
-            str +=
-                    "端点为空（" + endpoint.address.toIpStr() + ":" + std::to_string(endpoint.port) + "），跳过握手发送。";
-            str += "请确认是否已收到对端握手包或是否配置了 Endpoint";
-            printStreamLogThrow(peer, MessageType::HANDSHAKE_INITIATION, StreamLog::SEND, sizeof(msg), str);
-            LOG_WARN("%{public}s", str.c_str());
-            return;
-        }
+            if (endpoint.port == 0) {
+                std::string str = "Peer(index=" + std::to_string(peer->getIndex()) + ") ";
+                str += "端点为空（" + endpoint.address.toIpStr() + ":" + std::to_string(endpoint.port) +
+                       "），跳过握手发送。";
+                str += "请确认是否已收到对端握手包或是否配置了 Endpoint";
+                printStreamLogThrow(peer, MessageType::HANDSHAKE_INITIATION, StreamLog::SEND, sizeof(msg), str);
+                LOG_WARN("%{public}s", str.c_str());
+                peer->markHandshakeNotSent(); // 握手包没有发出：解除在途拦截
+                return;
+            }
 
-        LOG_INFO(
-            "握手消息内容 - header.type=%hhu, senderIndex=%u, msg_size=%zu", msg.header.type, ntohl(msg.senderIndex),
-            sizeof(msg)
-        );
-        const auto result = socket.write(&msg, sizeof(msg), endpoint);
-        if (result < 0) {
-            std::string error;
-            error +=
-                    "握手信息发送失败！目标=" + endpoint.address.toIpStr() + ":" + std::to_string(endpoint.port) + ", ";
-            error.append("errno=%d, err=%s", errno, *strerror(errno));
-            printStreamLogThrow(peer, MessageType::HANDSHAKE_INITIATION, StreamLog::SEND, sizeof(msg), error);
-            throw WGException(error);
+            LOG_INFO("握手消息内容 - header.type=%hhu, senderIndex=%u, msg_size=%zu", msg.header.type,
+                     ntohl(msg.senderIndex), sizeof(msg));
+            result = socket.write(&msg, sizeof(msg), endpoint);
+            if (result < 0) {
+                std::string error;
+                error += "握手信息发送失败！目标=" + endpoint.address.toIpStr() + ":" + std::to_string(endpoint.port) +
+                         ", ";
+                error.append("errno=%d, err=%s", errno, *strerror(errno));
+                printStreamLogThrow(peer, MessageType::HANDSHAKE_INITIATION, StreamLog::SEND, sizeof(msg), error);
+                throw WGException(error);
+            }
+        } catch (...) {
+            // 构造之后、发出之前失败（含 socket.write 抛出）：解除在途拦截后原样抛出，
+            // 不占用限速窗口——旧会话保持可用
+            peer->markHandshakeNotSent();
+            throw;
         }
         // 发送成功才切换为发起端，并标记会话进入"等待握手响应"（角色/限速时刻/状态降级
         // 都在这一步）：失败路径不切换、不标记，旧会话保持可用——网络切换瞬断不再废掉
