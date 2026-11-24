@@ -373,8 +373,11 @@ namespace WireGuard {
             //   - UDP socket 有数据可读
             //   - 自管道有数据可读（即收到停止信号）
             //   - 发生错误
-            // 第四个参数 timeout 为 nullptr，表示无限期阻塞
-            int activeFd = ::select(max_fd + 1, &read_fds, nullptr, nullptr, nullptr);
+            //   - 500ms 超时（唤醒丢失时的兜底自查，见 read_epoll 同款处理）
+            timeval waitTv{};
+            waitTv.tv_sec = 0;
+            waitTv.tv_usec = 500000;
+            const int activeFd = ::select(max_fd + 1, &read_fds, nullptr, nullptr, &waitTv);
             // 如果 select 返回负值，说明发生错误（如被信号中断等）
             if (activeFd < 0) {
                 if (errno == EINTR) {
@@ -382,6 +385,13 @@ namespace WireGuard {
                     continue;
                 }
                 return -2;
+            }
+            if (activeFd == 0) {
+                // 超时无事件：唤醒字节丢失时在此自查 socket 关闭标记（见 read_epoll 同款处理）
+                if (!isRunning()) {
+                    return -2;
+                }
+                continue;
             }
 
             // 检查是否是自管道可读（即收到了停止信号）
@@ -400,7 +410,16 @@ namespace WireGuard {
 
     ssize_t UDPSocket::read_epoll(char *buf, size_t len, Endpoint &endpoint) {
         while (true) {
-            const int nfds = epoll_wait(epoll_fd_, events, MAX_EVENTS, -1);
+            // 500ms 有界等待：唤醒字节仍负责即时退出。若唤醒丢失（自愈重建 socket 与
+            // close 并发的窗口），最迟 500ms 后在此自查 socket 关闭标记——已 close 则
+            // 返回 -2 退出，close() 的 join 不会永久挂死
+            const int nfds = epoll_wait(epoll_fd_, events, MAX_EVENTS, 500);
+            if (nfds == 0) {
+                if (!isRunning()) {
+                    return -2;
+                }
+                continue; // 超时无事件：继续等待
+            }
             if (nfds == -1) {
                 if (errno == EINTR) {
                     // 被信号打断不属于错误，重试等待（此前误返回-2导致读线程被当成正常关闭退出）

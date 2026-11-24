@@ -31,6 +31,7 @@
 #include "tools.h"
 #include <cerrno>
 #include <cstddef>
+#include <poll.h>
 #include <utility>
 #include <unistd.h>
 #include <sys/socket.h>
@@ -96,6 +97,9 @@ namespace WireGuard {
         LOG_INFO("device close 通知停止所有任务");
         isRunning.store(false, std::memory_order_release);
         isSocketRunning.store(false, std::memory_order_release);
+        // 置位 tun 循环退出标记：close 原本不置位它，tun 读线程只能依赖
+        // read 唤醒（真实 tun 由宿主拆网卡兜底，socketpair 等 fake fd 会永久阻塞）
+        isLoopTunRunning.store(false, std::memory_order_release);
         pipWaitForHeartbeatTask.notify(); // 通知心跳任务停止阻塞
         socket.close(); // 关闭 socket
 
@@ -616,7 +620,18 @@ namespace WireGuard {
         }
     }
 
-    ssize_t Device::readFromLocal(uint8_t *buf, size_t len) const { return read(tunFd, buf, len); }
+    ssize_t Device::readFromLocal(uint8_t *buf, size_t len) const {
+        // 先有界等待再读：读线程阻塞在 read 里时只有来包才会醒来，而真实 tun 无法从外部打断，
+        // close() 置位退出标记后要等到下一个包才能 join。最多等 200ms 即以 EAGAIN 返回，
+        // 循环得以重新检查运行标记，真实 tun 上也能在一至两个等待周期内干净退出
+        const int fd = static_cast<int>(tunFd.load());
+        pollfd pfd{fd, POLLIN, 0};
+        if (poll(&pfd, 1, 200) <= 0) {
+            errno = EAGAIN;
+            return -1;
+        }
+        return read(fd, buf, len);
+    }
 
     void Device::socketListenerMessage(
         const MessageType &type, const char *data, const size_t &len, const Endpoint &endpoint
