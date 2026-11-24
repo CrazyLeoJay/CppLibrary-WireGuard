@@ -309,6 +309,12 @@ namespace WireGuard {
         std::shared_ptr<KeyPair> getCurrentKeypair() const;
 
         /**
+         * 握手完成前缓存包的队列上限（每个 Peer 各自计算）：对端长期不可达时出站包只保留
+         * 最近的这些，超出丢最旧，防止内存无界增长
+         */
+        static constexpr size_t kMaxStagedPackets = 256;
+
+        /**
          * @brief 添加待发送的数据包（握手未完成时的缓存）
          *
          * 用途：在握手完成前缓存需要发送的数据包

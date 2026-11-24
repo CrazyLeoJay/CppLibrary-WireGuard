@@ -25,6 +25,9 @@
 #include "WGException.h"
 
 namespace WireGuard {
+    // C++14：类内 static constexpr 成员被按引用使用时需要类外定义
+    constexpr size_t Peer::kMaxStagedPackets;
+
     Peer::Peer(size_t index, const ContentKey &content_key, const PeerConfig &config)
         : index(index), content_key(content_key), config(config), endpoint(config.endpoint) {
     }
@@ -138,6 +141,11 @@ namespace WireGuard {
 
     void Peer::queuePacket(std::vector<uint8_t> packet) {
         std::lock_guard<std::mutex> guard(mutex_);
+        // 超出上限丢最旧：对端不可达时握手迟迟不完成，出站包会一直堆在这里，
+        // 没有上限则内存随流量无界增长
+        while (stagedPackets_.size() >= kMaxStagedPackets) {
+            stagedPackets_.pop();
+        }
         stagedPackets_.push(std::move(packet)); // 加入等待队列
     }
 
