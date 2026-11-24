@@ -128,8 +128,7 @@ namespace WireGuard {
             // 计算公钥：pub = base × priv（Curve25519 标量基乘法）
             // 使用 libsodium 标准 API：crypto_scalarmult_curve25519_base
             // 返回值：0 表示成功，-1 表示失败
-            const auto let = crypto_scalarmult_curve25519_base(pub.data(), priv.data()) == 0;
-            if (let != 0) {
+            if (crypto_scalarmult_curve25519_base(pub.data(), priv.data()) != 0) {
                 throw std::runtime_error("Failed to generate public key");
             }
             return pub;
