@@ -57,7 +57,8 @@ namespace WireGuard {
         epoll_event events[MAX_EVENTS]{};
 
         /** fd 操作互斥：swapSocketFd（外部换fd）与 resetSocketFd（读线程自愈全量重建，
-         *  内部递归调用 initSocketStart）互斥，防止并发操作同一 epoll 实例互相失效 */
+         *  内部递归调用 initSocketStart）互斥，防止并发操作同一 epoll 实例互相失效；
+         *  _port 的读写（bindStablePort/port）也统一在这把锁内 */
         mutable std::recursive_mutex fdOpMutex_{};
 
     public:
@@ -65,9 +66,17 @@ namespace WireGuard {
          * 初始化  UDPSocket 参数和状态，并且创建一个socket
          * 使用参数创建一个 socket
          *
-         * @param port 指定端口
+         * 端口稳定策略：始终显式 bind，并记住绑定结果。
+         * - port 为空或 0：bind(0) 由系统分配端口，记为首次连接端口
+         * - port 指定且可用：绑定该端口并记录
+         * - port 指定但被占用（EADDRINUSE）：退让到系统分配端口并改记录
+         * 之后的换fd（swapSocketFd）与完整重建（resetSocketFd）都在已记录端口上恢复，
+         * 保证本端 UDP 端口稳定——对端凭上次端点即可被动发起握手。
+         *
+         * @param port 期望绑定的端口（空或0=系统分配）
          * @param bindAddress 指定绑定的地址
-         * @return
+         * @return socket fd，创建失败返回 -1
+         * @throws WGException bind 失败（EADDRINUSE 以外）或 epoll/唤醒管道初始化失败
          */
         int initSocketStart(const std::shared_ptr<uint32_t> &port = nullptr,
                        const std::shared_ptr<IPAddress> &bindAddress = nullptr);
@@ -77,14 +86,17 @@ namespace WireGuard {
          *
          * 仅允许在 socket 读线程内调用（读线程自愈场景）；
          * 外部线程触发换 fd 请使用 swapSocketFd()，避免关闭正被 epoll_wait 阻塞的实例。
+         * 重建后在已记录端口上恢复。
          */
         int resetSocketFd();
 
         /**
          * 仅替换 UDP socket fd 并重新挂载到现有 epoll（唤醒管道与 epoll 实例保持不变）
          *
-         * 供外部线程（如 NAPI 调用方）在网络切换时按需换 fd，读线程无感知；
+         * 供外部线程（如 NAPI 调用方）在进程冻结恢复时换 fd，读线程无感知；
          * epoll/select 退化模式或未初始化时自动降级为 resetSocketFd() 完整重建。
+         * 新 fd 绑定到已记录端口（先 bind 新 fd 再关旧 fd，SO_REUSEADDR 允许新旧并存，
+         * 报文转给后 bind 的新 fd），端口不因换 fd 而变化。
          *
          * @return 新的 socket fd
          * @throws WGException 创建新 socket 或挂载 epoll 失败
@@ -92,6 +104,9 @@ namespace WireGuard {
         int swapSocketFd();
 
         int fd() const { return _fd.load(); }
+
+        /** 当前已绑定并记录的本端端口（尚未初始化返回 0） */
+        uint32_t port() const;
 
         /**
          * 从套接字中读取数据
@@ -127,9 +142,27 @@ namespace WireGuard {
          */
         int createUdpSocketFd() const;
 
-        static void bindPortForIpv4(int fd, uint32_t port, const std::shared_ptr<IPAddress> &bindHost);
+        /**
+         * 把 fd 绑定到指定端口（未指定绑定地址时绑到通配地址）
+         *
+         * @param fd socket 描述符
+         * @param bindHost 绑定地址（空=通配地址）
+         * @param port 端口，0=由系统分配
+         * @return 0=成功，否则为 bind 失败的 errno
+         */
+        int bindPort(int fd, const std::shared_ptr<IPAddress> &bindHost, uint32_t port) const;
 
-        static void bindPortForIpv6(int fd, uint32_t port, const std::shared_ptr<IPAddress> &bindHost);
+        /**
+         * 绑定到期望端口并记录结果（端口稳定策略，见 initSocketStart）
+         *
+         * @param preferred 期望端口（空或0=系统分配）
+         * @return 实际绑定的端口；之后换fd/重建都在这个端口上恢复
+         * @throws WGException bind 失败且不是端口被占用，或取不到系统分配的端口
+         */
+        std::shared_ptr<uint32_t> bindStablePort(int fd, const std::shared_ptr<uint32_t> &preferred);
+
+        /** 读取 fd 实际绑定的本端端口（按当前 IP 类型解析地址族） */
+        uint32_t localPort(int fd) const;
 
         /**
          * 初始化 epoll 多路复用

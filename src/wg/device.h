@@ -89,7 +89,7 @@ namespace WireGuard {
         mutable std::atomic<int> _consecutiveSendFailures{0};
         /** 连续发送失败上报阈值 */
         static constexpr int SEND_FAILURE_REPORT_THRESHOLD = 3;
-        /** 各Peer最后一次握手失联判死上报时间（仅心跳线程访问，无锁） */
+        /** 各Peer最后一次判死处置（重新握手）时间（仅心跳线程访问，无锁） */
         std::unordered_map<size_t, TimePoint> _staleReportTimes{};
         // =============== 虚拟VPN网卡读取 ===============
         mutable std::atomic<uint32_t> tunFd{0};
@@ -114,8 +114,16 @@ namespace WireGuard {
     public: // 对外操作方法
         /**
          * 创建Socket服务，并且绑定本地端口，返回socket套接字
+         *
+         * 未指定监听端口时由系统分配端口并记为首次连接端口；指定端口被占用时退让并改记录。
+         * 之后换fd（swapSocket）与读线程自愈都在已记录端口上恢复，保证本端端口稳定。
          */
         uint32_t initSocketStart(const std::function<void(int &)> &onSocketFDChange);
+
+        /**
+         * @return 当前已绑定并记录的本端端口（尚未初始化返回 0），供宿主持久化记录
+         */
+        uint32_t localPort() const;
 
         /**
          * 启动轮询任务，读写数据包
@@ -139,9 +147,13 @@ namespace WireGuard {
         /**
          * 运行时重建底层UDP socket并经onSocketFDChange通知宿主重新protect
          *
-         * 仅替换socket fd（保留epoll/唤醒管道/会话与Peer状态），宿主重新protect后
-         * WireGuard可自动漫游到新网络源地址，无需整体重建VPN连接。
-         * 供宿主在网络切换时调用；socket fd swap与读线程自愈共用重入保护。
+         * 仅替换socket fd（保留epoll/唤醒管道/会话与Peer状态）。新fd绑定到已记录端口
+         * ——端口不因换fd而变化，对端凭原端点仍可被动发起握手。
+         *
+         * 仅供宿主在进程冻结恢复时调用：冻结期间旧fd的网络路径可能已失效，换fd后由
+         * 宿主重新protect并发起握手。网络切换与握手失联都不换fd——握手失联由C层在原
+         * socket上重新握手，网络切换靠keepalive/数据包自然漫游。
+         * socket fd swap与读线程自愈共用重入保护。
          *
          * @return 新的socket fd
          * @throws WGException 重建失败
@@ -152,9 +164,9 @@ namespace WireGuard {
          * 运行时更新指定Peer的端点（域名端点网络切换重解析后热切换）
          *
          * 仅更新Peer发送目标（Peer内部端点写有handshakeMutex_保护），已建立的会话
-         * 与密钥全部保留，后续握手/心跳/数据包即发往新端点；通常配合swapSocket()
-         * 一起使用（换端点的同时漫游到新网络源地址）。供宿主在系统VPN（TUN/路由）
-         * 保持不变的前提下完成端点热切换，避免整体重建隧道。
+         * 与密钥全部保留，后续握手/心跳/数据包即发往新端点。socket不变：本端端口
+         * 保持稳定，宿主更新后调用handshakePeer()主动握手即可让对端学到当前端点。
+         * 供宿主在系统VPN（TUN/路由）保持不变的前提下完成端点热切换，避免整体重建隧道。
          *
          * @param publicKey Peer公钥（设备Peer表的索引键）
          * @param endpoint 新端点
@@ -163,11 +175,11 @@ namespace WireGuard {
         bool updatePeerEndpoint(const PublicKey &publicKey, const Endpoint &endpoint);
 
         /**
-         * 立即向指定Peer强制发起握手（端点热切换/网络漫游后主动验证连通）
+         * 立即向指定Peer强制发起握手（端点热切换/网络切换/冻结恢复后主动验证连通）
          *
-         * force=true绕过重试退避立即发送握手发起包；须在新fd的protect完成后由
-         * 宿主调用（否则包可能经VPN路由回环）。握手响应到达即证明新端点/新
-         * 网络链路可用（响应经流日志上报宿主确认连接）。
+         * force=true绕过重试退避立即发送握手发起包；须在fd的protect完成后由
+         * 宿主调用（否则包可能经VPN路由回环）。握手响应到达即证明链路可用
+         * （响应经流日志上报宿主确认连接）。
          *
          * @param publicKey Peer公钥
          * @return 是否找到Peer并成功发出（发送异常如创建过频返回false，心跳线程稍后自然重试）
@@ -217,8 +229,10 @@ namespace WireGuard {
         /**
          * 握手失联判死（握手维护统一到C层的最终裁决，替代宿主层握手超时检查）：
          * Peer 2分钟无任何入站（isActive()==false）且外发活跃（近期有握手/数据/心跳发出）
-         * → 判定隧道失效，经 SOCKET_ERROR 事件上报宿主重建隧道。
-         * 外发不活跃（keepalive=0的空闲隧道）不武装，避免误判。同一Peer上报节流120s。
+         * → 判定隧道失联，在原socket上重新握手（裁决逻辑见 tools/peer_stale.h）。
+         * 不换socket、不拆VPN、不上报SOCKET_ERROR：本端端口保持稳定，对端可凭原端点
+         * 被动发起握手。外发不活跃（keepalive=0的空闲隧道）不武装，避免误判。
+         * 同一Peer处置节流120s。
          *
          * 由心跳线程每轮对每个Peer调用
          */

@@ -378,6 +378,11 @@ namespace WireGuard {
         bool isActive() const;
 
         /**
+         * @return 最近一次入站活动（数据/Keepalive/握手收到）的时间，isActive() 的判定依据
+         */
+        TimePoint lastInboundActivity() const;
+
+        /**
          * @return 最近一次外发活动（数据/握手/Keepalive发出）的时间
          */
         TimePoint lastOutboundActivity() const;

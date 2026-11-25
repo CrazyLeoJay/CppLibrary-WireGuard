@@ -37,6 +37,8 @@ add_executable(test_main test_main.cpp
         test_mesh_relay.cpp
         test_handshake_guards.cpp
         test_mesh_perf.cpp
+        test_socket_port.cpp
+        test_peer_stale.cpp
 )
 
 # 链接被测库 + GTest 主函数 + fmt库
