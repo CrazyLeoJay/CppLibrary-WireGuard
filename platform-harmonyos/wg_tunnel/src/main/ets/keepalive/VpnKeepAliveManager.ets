@@ -878,7 +878,8 @@ export class VpnKeepAliveManager {
       return;
     }
     LLog.warn(TAG, `修复VPN服务: 第${this.repair.consecutiveFails}次，VEA运行中重启服务`);
-    await WireGuard.runWGConfig(configId, dbConf, true);
+    // 系统自动恢复：沿用已记录的本端端口，socket在同一端口恢复
+    await WireGuard.runWGConfig(configId, dbConf, true, false);
   }
 
   /**
@@ -1520,9 +1521,12 @@ export class VpnKeepAliveManager {
    *    没有外发信号，无法区分"空闲"与"失效"，此时不做判定，避免无意义重连空转。
    *
    * 恢复策略（两级）：
-   * 1. 热重连：发送RECONNECT_REQUEST，VEA若存活则执行handleRestartConfig重建隧道
+   * 1. 热重连：发送RECONNECT_REQUEST，VEA若存活则执行整体重建（重新解析域名端点，
+   *    socket在已记录的本端端口上恢复）
    * 2. 强重启：热重连后仍超10分钟无数据（VEA冻结收不到事件），强制重启VEA进程
    *
+   * 隧道内的心跳失联由C层在原socket上重新握手自愈，不产生"无入站"；走到这里说明
+   * 重新握手也拿不到应答（对端不可达或域名端点已变）。
    * 有节流：热重连至少间隔2分钟；强重启至少间隔2分钟，避免无效轰炸。
    */
   private checkVpnTunnelHealth(): void {
@@ -1612,8 +1616,9 @@ export class VpnKeepAliveManager {
         LLog.warn(TAG, '强重启VEA-重启前检测到开关已关闭，中止启动');
         return;
       }
-      // 4. 重新启动（VEA未运行 → startVpnExtensionAbility带参直传）
-      await WireGuard.runWGConfig(configId, dbConf, true);
+      // 4. 重新启动（VEA未运行 → startVpnExtensionAbility带参直传）。
+      //    系统自动恢复：沿用已记录的本端端口，socket在同一端口恢复
+      await WireGuard.runWGConfig(configId, dbConf, true, false);
       LLog.info(TAG, '强重启VEA-启动指令已发送');
     } catch (e) {
       LLog.error(TAG, `强重启VEA异常: ${(e as Error).message}`);

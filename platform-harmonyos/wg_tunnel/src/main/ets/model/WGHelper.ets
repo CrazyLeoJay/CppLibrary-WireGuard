@@ -151,17 +151,21 @@ export namespace WireGuard {
    * @param id 配置ID
    * @param config 数据库配置
    * @param isOne true=启动 false=关闭
+   * @param freshPort 是否用户手动开启（开关/切换配置）：true 时 VEA 清除该配置的端口记录、
+   *                 重新取首次连接端口；系统自动恢复（强重启VEA、进程修复）传 false，
+   *                 VEA 沿用已记录端口——socket 在同一端口恢复，对端可凭原端点被动连入
    * @throws
    */
   export
-  async function runWGConfig(id: number, config: WGDBConf, isOne: boolean) {
+  async function runWGConfig(id: number, config: WGDBConf, isOne: boolean, freshPort: boolean = true) {
     const bundleInfo = bundleManager.getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT);
     const packageName = bundleInfo.name;
     const abilityName = 'WGVpnExtAbility';
 
     if (isOne) {
-      // 1. 缓存配置
-      WireGuard.config.runArg.set(id, config);
+      // 1. 缓存配置。「手动开启」标记随缓存保存：API 21 设备不支持 want.parameters 直传，
+      //    VEA 轮询 CONFIG_QUERY 时由 EntryAbility 从缓存读取并随 START 指令下发
+      WireGuard.config.runArg.set(id, config, freshPort);
       WireGuard.config.runArg.setRunningMd5(computeConfMd5(config));
 
       // 2. 检测VEA是否运行
@@ -172,6 +176,7 @@ export namespace WireGuard {
           action: VpnConfigAction.SWITCH,
           configId: id,
           wgDbConf: config,
+          freshPort: freshPort,
         });
         LLog.info(TAG, `VEA运行中，发送SWITCH指令: configId=${id}`);
       } else {
@@ -184,6 +189,7 @@ export namespace WireGuard {
           parameters: {
             'id': id,
             'wgDbConf': JSON.stringify(config),
+            'freshPort': freshPort,
           },
         })
           .catch((e: BusinessError) => {
@@ -195,6 +201,7 @@ export namespace WireGuard {
                 action: VpnConfigAction.SWITCH,
                 configId: id,
                 wgDbConf: config,
+                freshPort: freshPort,
               });
               return;
             }
@@ -249,10 +256,13 @@ export namespace WireGuard {
       LLog.info(TAG, `配置未变化，跳过切换: configId=${configId}, md5=${newMd5}`);
       return;
     }
+    // 保存运行中的配置属于用户操作：按「手动开启」处理，VEA 重新取首次连接端口
+    // （配置里的监听端口可能已改）
     event.publishVpnConfigRequest({
       action: VpnConfigAction.SWITCH,
       configId: configId,
       wgDbConf: wgDbConf,
+      freshPort: true,
     });
     WireGuard.config.runArg.setRunningMd5(newMd5);
     LLog.info(TAG, `已发送切换配置指令: configId=${configId}, md5=${newMd5}`);

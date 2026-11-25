@@ -17,7 +17,7 @@ export interface DeviceRegisterConfig {
 export interface DeviceConfig {
   deviceName: string; // 设备名称
   privateKey: string; // 本地私钥
-  listenerPort?: number; //本地监听端口(0或者空表示使用默认值 51820)
+  listenerPort?: number; //本地监听端口(空或0=系统分配；首次连接后端口保持稳定，非手动重建沿用；被占用时退让到别的端口)
   bindAddress?: IPAddress; // 绑定本地ip，一般是null，如果有多网卡情况，可以指定ip监听。
 }
 

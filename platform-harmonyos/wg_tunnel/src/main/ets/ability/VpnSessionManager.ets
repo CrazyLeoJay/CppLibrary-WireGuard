@@ -19,15 +19,18 @@
  *
  * 【架构定位】按"稳定性完全由C层实现"的分层原则，本类只做VEA侧的会话编排：
  * - START/SWITCH/STOP/RESTART 四类指令的执行（启停连接、准备配置、清理状态）
- * - 消费C层上报的SOCKET_ERROR事件 → 重建隧道（维护异常）
- * - 网络变化监听：域名端点重解析整体重建 / IP端点轻量换fd漫游（网络调整）
+ * - 消费C层上报的SOCKET_ERROR事件 → 连续异常才整体重建（维护异常）
+ * - 网络变化监听：域名端点重解析热切换 / 重新握手（网络调整，socket不变）
+ * - 进程冻结恢复检测 → 换socket（同端口）并重新握手（唯一换socket的场景）
+ * - 本端端口记录：非手动重建/进程重启沿用首次连接端口（端口稳定）
  * - 流日志观测转发给主进程
- * 握手维护、socket自愈、keepalive、密钥轮换等连接稳定性完全由C层心跳线程负责。
+ * 握手维护、判死重握手、socket自愈、keepalive、密钥轮换等连接稳定性完全由C层心跳线程负责。
  *
  * @author leojay`fu
  */
 import { vpnExtension } from '@kit.NetworkKit';
 import { connection } from '@kit.NetworkKit';
+import { systemDateTime } from '@kit.BasicServicesKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { LLog } from '../tools/LLog';
 import { WireGuard } from '../model/WGHelper';
@@ -37,11 +40,20 @@ import { StreamDirection, MessageType } from '../../../../Index';
 import { StreamLogMessage } from '../model/entity/napi_entity';
 import WGTools from '../model/WGTools';
 import { VPNChangeHelperV2 } from './VPNChangeHelperV2';
+import { VpnPortStore } from '../model/VpnPortStore';
+import {
+  buildPortFallbackMessage, isValidPort, resolveListenPort, shouldRecordPort
+} from '../model/ListenPortPolicy';
+import { isResumeStall, RESUME_TICK_MS } from '../model/ProcessResumePolicy';
 
 const TAG = "vpn_session"
 
-/** 链路异常分级恢复阈值：连续SOCKET_ERROR达到该次数（期间无成功入站）才升级整体重建 */
-const LINK_FAIL_ROAM_LIMIT = 3;
+/**
+ * 链路异常整体重建阈值：连续SOCKET_ERROR达到该次数（期间无成功入站）才升级整体重建
+ * 期间不换socket：握手失联由C层在原socket上重新握手（不再走这里），这里的异常
+ * （切网瞬断的发送失败/读线程自愈耗尽等）先交给C层心跳自愈
+ */
+const LINK_FAIL_RESTART_LIMIT = 3;
 
 export class VpnSessionManager {
   private vpnConnection?: VpnConnHelper;
@@ -71,6 +83,13 @@ export class VpnSessionManager {
   private context?: vpnExtension.VpnExtensionContext;
   /** 进程关闭请求回调：VEA广播serviceStopped（明确回复），主进程收到后关闭进程（进程关闭权在主进程） */
   private onRequestProcessClose: () => void;
+  /** 本端端口记录：非手动重建/进程重启沿用首次连接端口（用户手动开启时由主进程标记freshPort重置） */
+  private portStore: VpnPortStore = new VpnPortStore();
+  /** 冻结恢复检测：定时tick + 开机时间，相邻tick间跳变达到阈值=进程停摆后恢复 */
+  private resumeTickTimer?: number;
+  private lastResumeTickUptime?: number;
+  /** 轻量恢复动作（切网后握手/冻结恢复换fd）串行链：后到者排队，不丢动作也不并发操作socket */
+  private lightRecoveryChain: Promise<void> = Promise.resolve();
 
   constructor(onRequestProcessClose: () => void) {
     this.onRequestProcessClose = onRequestProcessClose;
@@ -78,6 +97,7 @@ export class VpnSessionManager {
 
   setContext(context: vpnExtension.VpnExtensionContext): void {
     this.context = context;
+    this.portStore.init(context);
   }
 
   /** 当前运行的设备配置（主进程状态查询回复时携带connectedIps用） */
@@ -93,6 +113,7 @@ export class VpnSessionManager {
   /** 销毁：注销网络监听并停掉残留连接（onDestroy路径，尽力而为） */
   async shutdown(): Promise<void> {
     this.clearNetworkDebounce();
+    this.stopResumeWatch();
     this.unregisterNetConnection();
     if (this.vpnConnection != undefined) {
       try {
@@ -107,11 +128,16 @@ export class VpnSessionManager {
     }
   }
 
-  /** START：首次启动VPN连接 */
-  start(configId: number, wgDbConf: WGDBConf): void {
+  /**
+   * START：首次启动VPN连接
+   *
+   * @param freshPort 用户手动开启：清除该配置的端口记录，重新取首次连接端口。
+   *                  系统自动恢复（VEA进程被重启后的重建）不置真，沿用已记录端口
+   */
+  start(configId: number, wgDbConf: WGDBConf, freshPort: boolean = false): void {
     this.currentConfigId = configId;
     this.currentDbConf = wgDbConf;
-    this.resolveAndStartVpn(configId, wgDbConf);
+    this.resolveAndStartVpn(configId, wgDbConf, true, freshPort);
   }
 
   /**
@@ -129,8 +155,9 @@ export class VpnSessionManager {
     LLog.info(TAG, '停止VPN服务(shutdown路径)');
     this.isStopping = true; // 关闭收尾开始：期间的建连/重连请求一律拒绝
 
-    // 0. 清掉待处理的网络变化去抖（会话终止，不再需要）
+    // 0. 清掉待处理的网络变化去抖与冻结恢复检测（会话终止，不再需要）
     this.clearNetworkDebounce();
+    this.stopResumeWatch();
 
     // 1. 注销本层网络监听
     this.unregisterNetConnection();
@@ -159,9 +186,16 @@ export class VpnSessionManager {
     VPNChangeHelperV2.serviceStopped();
   }
 
-  /** SWITCH：切换到新配置（先准备新配置，成功后才停旧连接） */
-  async switchTo(configId: number, wgDbConf: WGDBConf): Promise<void> {
+  /**
+   * SWITCH：切换到新配置（先准备新配置，成功后才停旧连接）
+   *
+   * @param freshPort 用户手动切换/保存运行中的配置：清除新配置的端口记录，重新取首次连接端口
+   */
+  async switchTo(configId: number, wgDbConf: WGDBConf, freshPort: boolean = false): Promise<void> {
     LLog.info(TAG, `切换VPN配置: configId=${configId}`);
+    if (freshPort) {
+      this.portStore.clear(configId);
+    }
 
     // 1. 先解析并准备新配置（DNS解析等），此期间旧连接保持可用（减少中断窗口）
     let newConfig: WGDeviceConfig | undefined;
@@ -324,16 +358,19 @@ export class VpnSessionManager {
   // ===== 启动 =====
 
   private async resolveAndStartVpn(id: number, wgDbConf: WGDBConf,
-    terminateOnFailure: boolean = true): Promise<boolean> {
+    terminateOnFailure: boolean = true, freshPort: boolean = false): Promise<boolean> {
     try {
+      if (freshPort) {
+        // 用户手动开启：端口记录随之作废，本次连接重新取首次连接端口
+        this.portStore.clear(id);
+      }
       const config = await makeWGConf2VpnStartConfig(wgDbConf);
       this.currentConfig = config;
       this.hasDomainEndpoint = this.checkHasDomainEndpoint(wgDbConf);
       const started = await this.startVpnInternal(id, config, terminateOnFailure);
       if (started) {
-        // 统一注册网络变化监听：
-        // - 域名端点：网络变化后需重新解析DNS，整体重建隧道
-        // - IP端点：底层网络切换后旧socket路径可能失效，走轻量换fd漫游
+        // 统一注册网络变化监听：网络变化后域名端点重解析并热切换端点，
+        // IP端点直接重新握手（socket不变，本端端口保持稳定）
         LLog.info(TAG, this.hasDomainEndpoint ? "域名配置" : "非域名配置")
         this.registerNetConnection();
       }
@@ -362,6 +399,12 @@ export class VpnSessionManager {
       return false;
     }
     LLog.debug(TAG, `开启配置:${JSON.stringify(config)}`);
+    // 端口稳定：非手动重建沿用已记录的首次连接端口；没有记录（用户手动开启/首次连接）
+    // 才用配置的监听端口，都没有则由系统分配并记为首次连接端口
+    const recorded: number | undefined = this.portStore.get(id);
+    const requested: number | undefined = resolveListenPort(recorded, config.device.listenerPort);
+    config.device.listenerPort = requested;
+    LLog.info(TAG, `监听端口策略: recorded=${recorded ?? '无'} requested=${requested ?? '系统分配'}`);
     this.vpnConnection = new VpnConnHelper(vpnExtension.createVpnConnection(this.context), config)
       .setStreamListener((msg) => {
         this.onStreamMessage(msg);
@@ -370,6 +413,9 @@ export class VpnSessionManager {
     try {
       await this.vpnConnection.startServer()
       VPNChangeHelperV2.startVpn(id, config);
+      this.startResumeWatch();
+      // 建链成功后记录实际端口（请求的端口被占用时C层已切换，以实际为准）；记录失败不影响连接
+      await this.recordLocalPort(id, recorded, requested);
       return true;
     } catch (e) {
       const err = e as BusinessError;
@@ -391,14 +437,131 @@ export class VpnSessionManager {
     }
   }
 
+  /**
+   * 建链成功后记录实际的本端端口
+   *
+   * 请求的端口被占用时C层会退让到系统分配的端口，此时实际端口≠请求端口：改记录并提示用户。
+   * 请求端口为空（系统分配）时只是首次记录，不提示。
+   */
+  private async recordLocalPort(id: number, recorded: number | undefined, requested: number | undefined): Promise<void> {
+    if (this.vpnConnection == undefined) {
+      return;
+    }
+    try {
+      const actual = await this.vpnConnection.getLocalPort();
+      if (!isValidPort(actual)) {
+        LLog.warn(TAG, `未取得本端端口，跳过记录: ${actual}`);
+        return;
+      }
+      if (shouldRecordPort(recorded, actual)) {
+        this.portStore.set(id, actual);
+        LLog.info(TAG, `本端端口记录: configId=${id} port=${actual}`);
+      }
+      const message = buildPortFallbackMessage(requested, actual);
+      if (message.length > 0) {
+        LLog.warn(TAG, message);
+        WireGuard.event.publishVpnThrow({ type: 'port_fallback', message: message });
+      }
+    } catch (e) {
+      LLog.warn(TAG, `记录本端端口失败（不影响连接）: ${JSON.stringify(e)}`);
+    }
+  }
+
+  // ===== 进程冻结恢复检测 =====
+
+  /** 启动冻结恢复检测（建链成功后调用，重新启动时基线重置） */
+  private startResumeWatch(): void {
+    this.stopResumeWatch();
+    this.lastResumeTickUptime = undefined;
+    this.resumeTickTimer = setInterval(() => {
+      this.onResumeTick();
+    }, RESUME_TICK_MS);
+  }
+
+  private stopResumeWatch(): void {
+    if (this.resumeTickTimer != undefined) {
+      clearInterval(this.resumeTickTimer);
+      this.resumeTickTimer = undefined;
+    }
+    this.lastResumeTickUptime = undefined;
+  }
+
+  private onResumeTick(): void {
+    let uptime: number;
+    try {
+      // 开机时间（含深度睡眠）：单调递增，不受系统时间调整影响
+      uptime = systemDateTime.getUptime(systemDateTime.TimeType.STARTUP);
+    } catch (e) {
+      return;
+    }
+    const prev: number | undefined = this.lastResumeTickUptime;
+    this.lastResumeTickUptime = uptime;
+    if (!isResumeStall(prev, uptime)) {
+      return;
+    }
+    LLog.warn(TAG, `检测到进程停摆${Math.round((uptime - (prev ?? uptime)) / 1000)}s后恢复，换socket并重新握手`);
+    this.runLightRecovery(() => this.onProcessResumed());
+  }
+
+  /**
+   * 进程冻结恢复：唯一需要换socket的场景
+   * 冻结期间旧fd的网络路径可能已失效——换fd（绑定到已记录端口，端口不变）→
+   * 等protect完成 → 全部Peer强制握手
+   */
+  private async onProcessResumed(): Promise<void> {
+    if (this.isStopping || this.isRestarting || this.vpnConnection == undefined) {
+      LLog.info(TAG, '进程冻结恢复：会话未就绪或正在重建，跳过换socket');
+      return;
+    }
+    this.isReconnecting = true;
+    this.lastRestartAt = Date.now();
+    LLog.info(TAG, '进程冻结恢复：重建底层socket（同端口）');
+    try {
+      // VpnConnHelper.swapSocket内部会等待新fd的protect完成后才返回，
+      // 不存在"新fd未保护先发包"的路由回环窗口
+      await this.vpnConnection.swapSocket();
+      await this.vpnConnection.handshakeAll();
+      LLog.info(TAG, '进程冻结恢复：换socket并重新握手完成');
+    } catch (e) {
+      LLog.warn(TAG, `冻结恢复换socket失败，转整体重建: ${JSON.stringify(e)}`);
+      await this.restart(this.currentConfigId);
+    } finally {
+      this.isReconnecting = false;
+    }
+  }
+
+  /**
+   * 串行执行轻量恢复动作（切网后握手 / 冻结恢复换fd）
+   * 两路触发源可能同时到达（恢复后系统常紧接着派发网络变化事件），
+   * 排队执行保证动作不丢、也不并发操作socket
+   */
+  private runLightRecovery(task: () => Promise<void>): void {
+    this.lightRecoveryChain = this.lightRecoveryChain
+      .then(task)
+      .catch((e: BusinessError): void => {
+        LLog.warn(TAG, `轻量恢复动作异常: ${JSON.stringify(e)}`);
+      });
+  }
+
+  /** 取当前连接；为空抛错由调用方转整体重建 */
+  private requireVpnConnection(): VpnConnHelper {
+    if (this.vpnConnection == undefined) {
+      throw new Error('vpnConnection为空');
+    }
+    return this.vpnConnection;
+  }
+
   // ===== 流日志观测与异常消费 =====
 
   /**
    * C层流日志消费（观测转发 + 维护异常）
    *
-   * - SOCKET_ERROR（C层链路故障上报：连续发送失败/读线程自愈耗尽/握手失联判死）：
-   *   立即重建隧道（维护异常），同时转发主进程作为外发活动信号
+   * - SOCKET_ERROR（C层链路故障上报：连续发送失败/读线程自愈耗尽等）：
+   *   连续达到阈值才整体重建，同时转发主进程作为外发活动信号。
+   *   握手失联判死不再走这里——C层直接在原socket上重新握手
    * - 其余流日志：仅转发主进程（观测）
+   *
+   * 恢复过程不换socket：本端端口保持稳定，对端凭原端点可被动发起握手
    */
   private onStreamMessage(msg: StreamLogMessage): void {
     const direction = msg.direction == StreamDirection.RECEIVE ? "接收" : "发送";
@@ -417,8 +580,8 @@ export class VpnSessionManager {
         WireGuard.event.publishVpnStreamLogs(msg);
       }
       if (this.isReconnecting || this.isRestarting) {
-        // 漫游/重建已在进行，本事件多为旧socket的余波，忽略
-        LLog.info(TAG, '漫游/重建进行中，忽略本次SOCKET_ERROR触发');
+        // 轻量恢复/重建已在进行，本事件多为旧链路的余波，忽略
+        LLog.info(TAG, '恢复/重建进行中，忽略本次SOCKET_ERROR触发');
         return;
       }
       if (!connection.hasDefaultNetSync()) {
@@ -431,30 +594,16 @@ export class VpnSessionManager {
         LLog.info(TAG, '恢复动作冷却窗口内，跳过本次触发');
         return;
       }
-      // 分级恢复：网络切换类瞬断优先轻量漫游（仅换socket fd，会话/TUN/系统VPN
-      // 全保留，网络收敛后WireGuard自动从新网络源地址恢复握手）；连续异常
-      // （连续SOCKET_ERROR且期间无成功入站）才升级整体重建
+      // 分级恢复（不换socket）：这里的异常（切网瞬断的发送失败、读线程自愈耗尽等）
+      // 先交给C层心跳线程自愈；连续异常（连续SOCKET_ERROR且期间无成功入站）才升级整体重建
       this.linkFailCount++;
       this.lastRestartAt = Date.now();
-      if (this.linkFailCount < LINK_FAIL_ROAM_LIMIT) {
-        LLog.info(TAG, `链路异常第${this.linkFailCount}次，优先轻量漫游（不拆VPN）`);
-        // isReconnecting 守卫：与 onNetworkChanged 触发的漫游互斥（并发双swap
-        // 会与C层读线程自愈互踩），完成后释放
-        this.isReconnecting = true;
-        this.swapSocketForRoam()
-          .catch((e: BusinessError): void => {
-            // vpnConnection为空等场景无轻量漫游可言，直接整体重建
-            LLog.warn(TAG, { error: e, message: '轻量漫游失败，转整体重建' });
-            this.linkFailCount = LINK_FAIL_ROAM_LIMIT;
-            this.restart();
-          })
-          .finally((): void => {
-            this.isReconnecting = false;
-          });
-      } else {
-        LLog.warn(TAG, `链路异常连续${this.linkFailCount}次（期间无成功入站），升级整体重建`);
-        this.restart();
+      if (this.linkFailCount < LINK_FAIL_RESTART_LIMIT) {
+        LLog.info(TAG, `链路异常第${this.linkFailCount}次，等待C层自愈（不换socket）`);
+        return;
       }
+      LLog.warn(TAG, `链路异常连续${this.linkFailCount}次（期间无成功入站），升级整体重建`);
+      this.restart();
       return;
     }
     // 成功入站（对端真实回包）= 链路健康实锤，分级恢复计数清零
@@ -464,7 +613,7 @@ export class VpnSessionManager {
     WireGuard.event.publishVpnStreamLogs(msg);
   }
 
-  // ===== 网络监听与调整（域名端点重解析重建 / IP端点轻量漫游） =====
+  // ===== 网络监听与调整（域名端点重解析热切换 / IP端点重新握手，socket均不变） =====
 
   private checkHasDomainEndpoint(dbConf: WGDBConf): boolean {
     for (const peer of dbConf.conf.peers) {
@@ -573,91 +722,71 @@ export class VpnSessionManager {
       LLog.info(TAG, '网络监听注册基线回调，非真实网络变化，跳过重建');
       return;
     }
-    if (this.isStopping || this.isRestarting || this.isReconnecting || !this.currentDbConf
+    if (this.isStopping || this.isRestarting || !this.currentDbConf
       || this.currentConfigId == undefined) {
       return;
     }
-
-    // 域名端点：网络变化后重解析DNS，热切换端点（不拆系统VPN）
+    if (!connection.hasDefaultNetSync()) {
+      // 切网瞬断期：新网络还没就绪，此刻握手是徒劳包。等网络可用后的下一次回调，
+      // 或C层判死（外发活跃但120s无入站）在原socket上重新握手
+      LLog.info(TAG, '网络变化但当前无默认网络，跳过（等待网络可用）');
+      return;
+    }
+    // 不换socket：本端端口保持稳定，旧socket在新网络上继续可用
     if (this.hasDomainEndpoint) {
+      // 域名端点：重解析DNS，解析变了热切换端点（不拆系统VPN）
+      this.runLightRecovery(() => this.onDomainNetworkChanged());
+      return;
+    }
+    // IP端点：网络收敛后强制握手一次，让对端立刻学到新网络的源地址端口
+    // （keepalive=0时否则要等有流量，对端才会更新端点）
+    this.runLightRecovery(async () => {
       this.isReconnecting = true;
-      LLog.info(TAG, "网络环境变化，开始重新解析域名");
-
       try {
-        const newConfig = await makeWGConf2VpnStartConfig(this.currentDbConf);
-
-        const endpointChanged = this.checkEndpointChanged(this.currentConfig!, newConfig);
-        if (!endpointChanged) {
-          // 解析结果未变：端点无需动，但底层网络可能已切换，走轻量换fd漫游
-          LLog.info(TAG, "域名解析结果未变化，仅轻量漫游socket");
-          try {
-            await this.swapSocketForRoam();
-          } catch (e2) {
-            LLog.warn(TAG, `轻量漫游失败，转整体重建: ${JSON.stringify(e2)}`);
-            await this.restart(this.currentConfigId);
-          }
-          return;
-        }
-
-        // 解析结果已变化：热切换——逐peer更新端点+换fd（C层会话/密钥保留，
-        // TUN/路由/系统VPN不动，用户无感）；热切失败才退整体重建兜底
-        LLog.info(TAG, "域名解析结果已变化，热切换Peer端点");
-        if (this.vpnConnection == undefined) {
-          LLog.warn(TAG, 'vpnConnection为空，转整体重建');
-          await this.restart(this.currentConfigId);
-          return;
-        }
-        try {
-          for (let i = 0; i < newConfig.peers.length; i++) {
-            await this.vpnConnection.updatePeerEndpoint(i, newConfig.peers[i].endpoint);
-          }
-          this.currentConfig = newConfig;
-          LLog.info(TAG, 'Peer端点热切换完成，VPN未中断');
-        } catch (e2) {
-          LLog.warn(TAG, `端点热切换失败，退整体重建: ${JSON.stringify(e2)}`);
-          await this.restart(this.currentConfigId);
-        }
-      } catch (e) {
-        LLog.error(TAG, `网络变化重连异常: ${JSON.stringify(e)}`);
+        LLog.info(TAG, '网络切换：重新握手（socket不变）');
+        await this.requireVpnConnection().handshakeAll();
       } finally {
         this.isReconnecting = false;
       }
-      return;
-    }
+    });
+  }
 
-    // IP端点：底层网络切换后旧socket的转发路径可能失效，走轻量漫游——
-    // 仅重建底层socket fd（保留TUN/路由与会话），WireGuard在后续心跳/数据发送时
-    // 自动漫游到新网络源地址；换fd失败再整体重建
+  /** 域名端点的网络变化处理：重解析DNS，解析变了热切换端点，否则只重新握手 */
+  private async onDomainNetworkChanged(): Promise<void> {
     this.isReconnecting = true;
+    LLog.info(TAG, "网络环境变化，开始重新解析域名");
     try {
-      await this.swapSocketForRoam();
+      const newConfig = await makeWGConf2VpnStartConfig(this.currentDbConf!);
+      const endpointChanged = this.checkEndpointChanged(this.currentConfig!, newConfig);
+      if (!endpointChanged) {
+        // 解析结果未变：端点无需动，重新握手让对端学到新网络的源地址
+        LLog.info(TAG, "域名解析结果未变化，重新握手（socket不变）");
+        await this.requireVpnConnection().handshakeAll();
+        return;
+      }
+      // 解析结果已变化：热切换——逐peer更新端点（C层会话/密钥保留，TUN/路由/系统VPN
+      // 不动，用户无感），每个端点更新后强制握手；热切失败才退整体重建兜底
+      LLog.info(TAG, "域名解析结果已变化，热切换Peer端点");
+      if (this.vpnConnection == undefined) {
+        LLog.warn(TAG, 'vpnConnection为空，转整体重建');
+        await this.restart(this.currentConfigId);
+        return;
+      }
+      try {
+        for (let i = 0; i < newConfig.peers.length; i++) {
+          await this.vpnConnection.updatePeerEndpoint(i, newConfig.peers[i].endpoint);
+        }
+        this.currentConfig = newConfig;
+        LLog.info(TAG, "Peer端点热切换完成，VPN未中断");
+      } catch (e2) {
+        LLog.warn(TAG, `端点热切换失败，退整体重建: ${JSON.stringify(e2)}`);
+        await this.restart(this.currentConfigId);
+      }
     } catch (e) {
-      LLog.warn(TAG, `轻量漫游失败，转整体重建: ${JSON.stringify(e)}`);
-      await this.restart(this.currentConfigId);
+      LLog.error(TAG, `网络变化重连异常: ${JSON.stringify(e)}`);
     } finally {
       this.isReconnecting = false;
     }
-  }
-
-  /**
-   * 网络切换轻量漫游：重建底层socket fd并等待重新protect完成（保留TUN/路由/会话）
-   *
-   * @throws 换fd或protect失败时抛出，由调用方转整体重建
-   */
-  private async swapSocketForRoam(): Promise<void> {
-    if (this.vpnConnection == undefined) {
-      throw new Error('vpnConnection为空，无法轻量漫游');
-    }
-    // 漫游也占用恢复冷却：与SOCKET_ERROR触发的恢复动作统一节流，
-    // 防止两路触发源交替执行形成churn
-    this.lastRestartAt = Date.now();
-    LLog.info(TAG, "网络切换：轻量重建socket漫游");
-    // VpnConnHelper.swapSocket内部会等待新fd的protect完成后才返回，
-    // 不存在"新fd未保护先发包"的路由回环窗口
-    await this.vpnConnection.swapSocket();
-    // 漫游后不强制握手（端点未变）：WireGuard靠既有会话/心跳自然漫游，
-    // 强制握手会废掉仍有效的会话（C层已改为发送成功才降级，但网络未收敛时
-    // 发起也是徒劳包）；端点真正变化的热切换才在updatePeerEndpoint里握手
   }
 
   private checkEndpointChanged(oldConfig: WGDeviceConfig, newConfig: WGDeviceConfig): boolean {

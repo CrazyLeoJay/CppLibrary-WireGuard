@@ -56,4 +56,10 @@ export interface VpnConfigRequestParams {
   configId?: number;
   /** 数据库配置（start/switch时必传，restart时可选——不传则使用VEA缓存的配置） */
   wgDbConf?: WGDBConf;
+  /**
+   * 用户手动开启（开关打开/切换配置/保存运行中的配置）：VEA据此清除该配置的端口记录，
+   * 重新取首次连接端口。系统自动恢复（强重启VEA、进程修复）不带此标记，
+   * VEA沿用已记录端口——socket在同一端口恢复，对端凭原端点仍可被动连入
+   */
+  freshPort?: boolean;
 }

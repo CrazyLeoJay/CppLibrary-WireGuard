@@ -177,6 +177,8 @@ export class RunArgConfig {
   @Trace pendingConfigId?: number = undefined;
   @Trace pendingDbConf?: WGDBConf = undefined;
   @Trace runningConfMd5?: string = undefined;
+  /** 待启动是否为用户手动开启：VEA 轮询 CONFIG_QUERY 时随 START 指令下发（API 21 降级路径） */
+  @Trace pendingFreshPort: boolean = false;
 }
 
 function getRunArgConfig(): RunArgConfig {
@@ -191,10 +193,14 @@ class RunArgImpl {
     return getRunArgConfig();
   }
 
-  set(configId: number, wgDbConf: WGDBConf): void {
+  /**
+   * @param freshPort 是否用户手动开启（缺省 false = 系统自动恢复，沿用已记录端口）
+   */
+  set(configId: number, wgDbConf: WGDBConf, freshPort: boolean = false): void {
     const c = this.getConfig();
     c.pendingConfigId = configId;
     c.pendingDbConf = wgDbConf;
+    c.pendingFreshPort = freshPort;
   }
 
   clear(): void {
@@ -202,6 +208,7 @@ class RunArgImpl {
     c.pendingConfigId = undefined;
     c.pendingDbConf = undefined;
     c.runningConfMd5 = undefined;
+    c.pendingFreshPort = false;
   }
 
   hasConfig(): boolean {
@@ -223,6 +230,11 @@ class RunArgImpl {
 
   getRunningMd5(): string | undefined {
     return this.getConfig().runningConfMd5;
+  }
+
+  /** 待启动是否为用户手动开启（VEA 重新取首次连接端口） */
+  getPendingFreshPort(): boolean {
+    return this.getConfig().pendingFreshPort;
   }
 }
 

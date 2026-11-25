@@ -190,6 +190,7 @@ napi_value Init(napi_env env, napi_value exports) {
         {"setStreamLogListener", nullptr, setStreamLogListener, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"resetSocket", nullptr, ResetSocket, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"updatePeerEndpoint", nullptr, UpdatePeerEndpoint, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"getLocalPort", nullptr, GetLocalPort, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"handshakePeer", nullptr, HandshakePeer, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"close", nullptr, Close, nullptr, nullptr, nullptr, napi_default, nullptr},
     };
@@ -500,7 +501,8 @@ napi_value ResetSocket(napi_env env, napi_callback_info info) {
         return nullptr;
     }
     try {
-        // 仅重建底层socket fd并经fd变更回调通知宿主重新protect（保留会话，轻量漫游）
+        // 仅重建底层socket fd并经fd变更回调通知宿主重新protect（保留会话）。
+        // 新fd绑定到已记录端口——端口不因换fd而变化；仅供进程冻结恢复时使用
         const int newFd = deviceHelper->device->swapSocket();
         LOG_INFO("resetSocket 新fd=%{public}d", newFd);
         napi_value result;
@@ -546,16 +548,14 @@ napi_value UpdatePeerEndpoint(napi_env env, napi_callback_info info) {
         WireGuard::Endpoint endpoint{};
         GetEndpoint(env, args[1], endpoint);
 
-        // 端点热更新（会话/密钥/TUN不动）+ 重建socket漫游到新网络（fd变更回调通知宿主protect）
+        // 端点热更新（会话/密钥/TUN/socket都不动）：本端端口保持稳定，
+        // 宿主更新后调用handshakePeer主动握手，对端即学到当前端点
         if (!deviceHelper->device->updatePeerEndpoint(
             peers[static_cast<size_t>(peerIndex)].public_key, endpoint)) {
             throw WireGuard::WGException("updatePeerEndpoint 未找到对应Peer");
         }
-        const int newFd = deviceHelper->device->swapSocket();
-        LOG_INFO("updatePeerEndpoint 端点热切换完成，swapSocket 新fd=%{public}d", newFd);
-        napi_value result;
-        napi_create_int64(env, newFd, &result);
-        return result;
+        LOG_INFO("updatePeerEndpoint 端点热切换完成 peer=%{public}d", peerIndex);
+        return nullptr;
     } catch (const std::exception &e) {
         std::string error("updatePeerEndpoint 异常: ");
         error += e.what();
@@ -563,6 +563,24 @@ napi_value UpdatePeerEndpoint(napi_env env, napi_callback_info info) {
         napi_throw_error(env, TAG.data(), error.data());
         return nullptr;
     }
+}
+
+napi_value GetLocalPort(napi_env env, napi_callback_info info) {
+    napi_value jsThis;
+    napi_get_cb_info(env, info, nullptr, nullptr, &jsThis, nullptr);
+    DevicePeerHelper *deviceHelper = nullptr;
+    auto state = napi_unwrap(env, jsThis, reinterpret_cast<void **>(&deviceHelper));
+    if (state != napi_ok || deviceHelper == nullptr || !deviceHelper->device) {
+        napi_throw_error(env, TAG.data(), "对象获取失败或Device未构造");
+        return nullptr;
+    }
+    // 当前已绑定并记录的本端端口（尚未初始化返回0）：宿主持久化后在非手动重建/进程重启时
+    // 经listenerPort传回，socket在同一端口恢复
+    const uint32_t port = deviceHelper->device->localPort();
+    LOG_INFO("getLocalPort=%{public}u", port);
+    napi_value result;
+    napi_create_uint32(env, port, &result);
+    return result;
 }
 
 napi_value HandshakePeer(napi_env env, napi_callback_info info) {

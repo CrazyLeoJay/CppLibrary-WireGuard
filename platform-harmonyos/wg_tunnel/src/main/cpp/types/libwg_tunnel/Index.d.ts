@@ -103,7 +103,8 @@ export class WireGuardDevice {
 
   /**
    * 运行时重建底层socket（保留会话与epoll），经fd变更回调通知宿主重新protect。
-   * 用于网络切换后的轻量漫游，无需整体重建VPN连接。
+   * 新fd绑定到已记录的本端端口——端口不因换fd而变化。仅供进程冻结恢复时使用：
+   * 网络切换与握手失联都不换fd（握手失联由C层在原socket上重新握手）。
    * @returns 新的socket fd
    */
   // @ts-ignore
@@ -111,17 +112,25 @@ export class WireGuardDevice {
 
   /**
    * 运行时热更新指定Peer端点（域名端点网络切换重解析后调用）：
-   * 端点更新+重建socket漫游一步完成（会话/密钥/TUN全保留），系统VPN不拆。
+   * 只更新Peer发送目标，会话/密钥/TUN/socket全保留，本端端口不变。
    * @param peerIndex 构建配置中的Peer序号
    * @param endpoint 新端点（address:{ip,isIpv4}, port）
-   * @returns 新的socket fd（宿主经fd变更回调重新protect）
    */
   // @ts-ignore
-  async updatePeerEndpoint(peerIndex: number, endpoint: Endpoint): Promise<number>;
+  async updatePeerEndpoint(peerIndex: number, endpoint: Endpoint): Promise<void>;
 
   /**
-   * 立即向指定Peer强制发起握手（端点热切换/网络漫游后主动验证连通）。
-   * 须在新fd protect完成后调用；握手响应到达即证明新链路可用。
+   * 当前已绑定并记录的本端端口（尚未初始化返回0）。
+   * 未指定监听端口时由系统分配并记为首次连接端口；指定端口被占用时为退让后的端口。
+   * 宿主持久化该值，在非手动重建/进程重启时经listenerPort传回即可在同一端口恢复socket。
+   * @returns 本端端口
+   */
+  // @ts-ignore
+  async getLocalPort(): Promise<number>;
+
+  /**
+   * 立即向指定Peer强制发起握手（端点热切换/网络切换/冻结恢复后主动验证连通）。
+   * 须在fd protect完成后调用；握手响应到达即证明链路可用。
    * @param peerIndex 构建配置中的Peer序号
    * @returns 是否成功发出（false=发送失败，心跳线程稍后自然重试）
    */

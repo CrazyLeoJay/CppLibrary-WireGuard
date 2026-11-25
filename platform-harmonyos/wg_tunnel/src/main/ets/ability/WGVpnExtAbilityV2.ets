@@ -51,6 +51,7 @@ import { VpnConfigAction, VpnConfigRequestParams } from '../model/entity/VpnConf
 import { SubEventCancel } from '../model/WGEvent';
 import { VPNChangeHelperV2 } from './VPNChangeHelperV2';
 import { VpnSessionManager } from './VpnSessionManager';
+import { parseFreshPort } from '../model/ListenPortPolicy';
 
 const TAG = "vpn_ability_v2"
 
@@ -175,9 +176,10 @@ export default class WGVpnExtAbilityV2 extends VpnExtensionAbility {
       return false;
     }
 
-    // 参数有效，直接执行VPN连接
+    // 参数有效，直接执行VPN连接。freshPort=用户手动开启（重新取首次连接端口）；
+    // 系统自动恢复不带该参数，VEA沿用已记录端口
     LLog.info(TAG, 'want.parameters参数有效: id=' + id.toString());
-    this.session.start(id, wgDbConf);
+    this.session.start(id, wgDbConf, parseFreshPort(params['freshPort']));
     return true;
   }
 
@@ -274,7 +276,7 @@ export default class WGVpnExtAbilityV2 extends VpnExtensionAbility {
       case VpnConfigAction.START:
         if (params.configId != undefined && params.wgDbConf) {
           this.stopConfigQueryPolling();
-          this.session.start(params.configId, params.wgDbConf);
+          this.session.start(params.configId, params.wgDbConf, params.freshPort === true);
         } else {
           LLog.error(TAG, 'START指令缺少configId或wgDbConf');
         }
@@ -287,7 +289,7 @@ export default class WGVpnExtAbilityV2 extends VpnExtensionAbility {
         break;
       case VpnConfigAction.SWITCH:
         if (params.configId != undefined && params.wgDbConf) {
-          this.session.switchTo(params.configId, params.wgDbConf);
+          this.session.switchTo(params.configId, params.wgDbConf, params.freshPort === true);
         } else {
           LLog.error(TAG, 'SWITCH指令缺少configId或wgDbConf');
         }

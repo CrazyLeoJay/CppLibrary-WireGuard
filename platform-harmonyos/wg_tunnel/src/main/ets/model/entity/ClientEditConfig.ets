@@ -26,7 +26,7 @@ export default class ClientEditConfig {
   @Trace deviceName?: string; // 设备名称，或者配置名
   @Trace privateKey?: string; // 本地私钥
   @Trace publicKey?: string; // 本地公钥
-  @Trace listenerPort?: number; //本地监听端口(0或者空表示使用默认值 51820)
+  @Trace listenerPort?: number; //本地监听端口(空或0=系统分配；首次连接后端口保持稳定，非手动重建沿用)
   @Trace vpnAddress?: string; // vpn网络IP地址，也称VPN 局域网ip地址
   @Trace bindAddress?: string; // 绑定本地ip，一般是null，如果有多网卡情况，可以指定ip监听。
   @Trace dnsIps?: string; // 绑定本地ip，一般是null，如果有多网卡情况，可以指定ip监听。

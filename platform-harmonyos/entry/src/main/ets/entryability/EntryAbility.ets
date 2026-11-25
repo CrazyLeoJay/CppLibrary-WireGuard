@@ -147,6 +147,8 @@ export default class EntryAbility extends UIAbility {
           action: VpnConfigAction.START,
           configId: WireGuard.config.runArg.getConfigId(),
           wgDbConf: WireGuard.config.runArg.getDbConf(),
+          // 用户手动开启时置真：VEA 清除端口记录、重新取首次连接端口（系统自动恢复不带）
+          freshPort: WireGuard.config.runArg.getPendingFreshPort(),
         });
         LLog.info(TAG, `已回复配置: configId=${WireGuard.config.runArg.getConfigId()}`);
       } else {
@@ -166,6 +168,8 @@ export default class EntryAbility extends UIAbility {
    * - type为'want_no_get_args' → 不展示Toast（保留WGConfigPreView的红色横幅）
    * - type为'route_skip' → 非异常：VPN启动成功但配置降级（跳过无同族地址的
    *   路由段/过滤非IP的DNS），直接展示message，不叠加"VPN连接异常"前缀
+   * - type为'port_fallback' → 非异常：VPN启动成功，但配置的监听端口被占用，
+   *   已改用别的端口，直接展示message，不叠加"VPN连接异常"前缀
    * - uiContext未就绪 → 静默忽略
    */
   private subscribeVpnThrowIfNeeded(): void {
@@ -183,8 +187,8 @@ export default class EntryAbility extends UIAbility {
         LLog.warn(TAG, 'UIContext未就绪，无法展示VPN异常Toast');
         return;
       }
-      // route_skip为连接成功后的降级提示，message已是完整文案，不加异常前缀
-      if (param.type === 'route_skip') {
+      // route_skip/port_fallback为连接成功后的非异常提示，message已是完整文案，不加异常前缀
+      if (param.type === 'route_skip' || param.type === 'port_fallback') {
         if (param.message.length > 0) {
           try {
             this.uiContext.getPromptAction().showToast({ message: param.message });

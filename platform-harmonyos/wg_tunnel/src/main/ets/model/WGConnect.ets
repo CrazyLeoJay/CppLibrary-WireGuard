@@ -68,12 +68,14 @@ export class VpnConnHelper {
 
   /**
    * 运行时重建底层socket（保留会话与epoll），并等待新fd的protect完成。
-   * 用于网络切换后的轻量漫游：WireGuard会自动漫游到新网络源地址，无需整体重建VPN连接。
+   * 仅用于进程冻结恢复：冻结期间旧fd的网络路径可能已失效。新fd绑定到已记录的本端
+   * 端口——端口不因换fd而变化，对端凭原端点仍可被动发起握手。网络切换与握手失联
+   * 都不换fd（握手失联由C层在原socket上重新握手，网络切换靠重新握手/数据包漫游）。
    *
    * C层swapSocket返回前会同步触发fd变更回调（NAPI主线程直调），此处等待回调中
    * 发起的protect(newFd)完成后才返回，密封"新fd未保护先发包"的路由回环窗口。
-   * 剩余暴露仅为C层心跳/TUN线程在protect IPC延迟内的毫秒级发送，且只发生在
-   * 网络刚切换的瞬断期，按可接受的在途丢包处理。
+   * 剩余暴露仅为C层心跳/TUN线程在protect IPC延迟内的毫秒级发送，按可接受的
+   * 在途丢包处理。
    *
    * @returns 新的socket fd
    * @throws WGAppException 重建失败；protect失败时随Promise拒绝抛出（调用方可转整体重建兜底）
@@ -93,39 +95,37 @@ export class VpnConnHelper {
 
   /**
    * 运行时热更新Peer端点（域名端点网络切换重解析后的无缝切换）：
-   * C层更新peer发送目标+重建socket fd（fd变更回调内已发起protect），
-   * 等待protect完成后返回——会话/密钥/TUN/系统VPN全保留，不拆隧道。
+   * C层只更新Peer发送目标，会话/密钥/TUN/socket全保留，本端端口不变，不拆隧道。
+   * 更新后强制握手，对端即学到当前端点。
    *
    * @param peerIndex 构建配置中的Peer序号
    * @param endpoint 新端点
-   * @returns 新的socket fd
    * @throws WGAppException 端点更新失败（peerIndex越界/Peer未找到），调用方可转整体重建兜底
    */
-  async updatePeerEndpoint(peerIndex: number, endpoint: Endpoint): Promise<number> {
+  async updatePeerEndpoint(peerIndex: number, endpoint: Endpoint): Promise<void> {
     // 先更新本地运行时配置的端点（其中记录的是DNS解析后的IP而非域名），
-    // 再进native——native内部swapSocket会触发fd变更回调等异步副作用，
     // await期间并发读取本地配置也能拿到一致状态；native失败时调用方
     // 走restart从dbConf重新解析重建，无残留不一致
     if (peerIndex >= 0 && peerIndex < this.config.peers.length) {
       this.config.peers[peerIndex].endpoint = endpoint;
     }
-    const newFd = await this.client.updatePeerEndpoint(peerIndex, endpoint)
-    if (newFd < 0) {
-      throw new WGAppException(`端点热更新异常：${newFd}`)
-    }
-    if (this.latestProtectTask != undefined) {
-      await this.latestProtectTask
-      this.latestProtectTask = undefined
-    }
-    // protect完成后立即强制握手：响应到达=新端点链路连通实锤（不等25s心跳），
-    // 状态条经握手响应流日志回到"已连接"即是验证通过的证据
+    await this.client.updatePeerEndpoint(peerIndex, endpoint)
+    // 端点已指向新地址：立即强制握手，响应到达=新端点链路连通实锤
+    // （状态条经握手响应流日志回到"已连接"即是验证通过的证据）
     await this.handshakePeer(peerIndex)
-    LLog.info(TAG, `updatePeerEndpoint完成 peer=${peerIndex} -> ${endpoint.address.ip}:${endpoint.port}，新fd=${newFd}`)
-    return newFd
+    LLog.info(TAG, `updatePeerEndpoint完成 peer=${peerIndex} -> ${endpoint.address.ip}:${endpoint.port}`)
   }
 
   /**
-   * 立即向指定Peer强制发起握手（端点热切换/漫游后验证连通）
+   * 当前已绑定并记录的本端端口（尚未初始化返回0）
+   * 未指定监听端口时由系统分配并记为首次连接端口；指定端口被占用时为C层退让后的端口
+   */
+  async getLocalPort(): Promise<number> {
+    return this.client.getLocalPort()
+  }
+
+  /**
+   * 立即向指定Peer强制发起握手（端点热切换/网络切换/冻结恢复后验证连通）
    * 发送失败（如创建过频）不打断流程：心跳线程按既有节奏自然重试
    */
   async handshakePeer(peerIndex: number): Promise<void> {
@@ -135,7 +135,7 @@ export class VpnConnHelper {
     }
   }
 
-  /** 向全部Peer发起强制握手（网络漫游后整体连通验证） */
+  /** 向全部Peer发起强制握手（网络切换/进程冻结恢复后的整体连通验证） */
   async handshakeAll(): Promise<void> {
     for (let i = 0; i < this.config.peers.length; i++) {
       await this.handshakePeer(i)
