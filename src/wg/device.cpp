@@ -29,6 +29,7 @@
 #include "WGException.h"
 #include "pipwait.h"
 #include "tools.h"
+#include "tools/peer_stale.h"
 #include <cerrno>
 #include <cstddef>
 #include <poll.h>
@@ -56,10 +57,12 @@ namespace WireGuard {
 
     uint32_t Device::initSocketStart(const std::function<void(int &)> &onSocketFDChange) {
         LOG_INFO("初始化 socket");
-        if (config.listener_port) {
-            LOG_INFO("监听端口：%{public}d", *config.listener_port);
-        }
         int fd = socket.initSocketStart(config.listener_port, config.bind_address);
+        if (fd != -1) {
+            // 实际绑定端口：未指定时由系统分配并记为首次连接端口；指定端口被占用时会退让到别的端口。
+            // 之后换fd/重建都在这个端口上恢复
+            LOG_INFO("监听端口：%{public}u", socket.port());
+        }
         LOG_INFO("socket init config: %{public}d", fd);
         onSocketFDChange(fd);
         this->onSocketFDChange = onSocketFDChange;
@@ -255,7 +258,8 @@ namespace WireGuard {
                     continue;
                 }
 
-                // 握手失联判死上报（握手维护统一到C层）：外发活跃但2分钟无任何入站。
+                // 握手失联判死（握手维护统一到C层）：外发活跃但2分钟无任何入站 → 在原socket上
+                // 重新握手（不换socket、不拆VPN，端口保持稳定）。
                 // 放在循环最前：握手从未成功的场景（isCanSendData()==false分支）也要覆盖
                 checkPeerStale(peer);
 
@@ -1189,24 +1193,33 @@ namespace WireGuard {
 
     void Device::checkPeerStale(const std::shared_ptr<Peer> &peer) {
         const auto now = Clock::now();
-        if (peer->isActive()) {
-            // 有入站，链路健康：清除上报节流标记
-            _staleReportTimes.erase(peer->getIndex());
-            return;
-        }
-        // 外发武装：最近50s（约两个心跳周期）内有握手/数据/心跳发出才判定；
-        // keepalive=0且空闲的隧道没有外发信号，跳过（无法区分空闲与失效）
-        if (now - peer->lastOutboundActivity() > std::chrono::seconds(50)) {
-            return;
-        }
-        // 上报节流：同一Peer 120s内只上报一次
-        const auto it = _staleReportTimes.find(peer->getIndex());
-        if (it != _staleReportTimes.end() && now - it->second < std::chrono::seconds(120)) {
-            return;
+        const auto staleIt = _staleReportTimes.find(peer->getIndex());
+        const TimePoint lastAction = staleIt == _staleReportTimes.end() ? TimePoint{} : staleIt->second;
+        switch (Tools::judgePeerStale(now, peer->lastInboundActivity(), peer->lastOutboundActivity(), lastAction)) {
+            case Tools::StaleVerdict::Healthy:
+                // 有入站，链路健康：清除节流标记，下次失联可立即处置
+                _staleReportTimes.erase(peer->getIndex());
+                return;
+            case Tools::StaleVerdict::NotArmed:
+            case Tools::StaleVerdict::Throttled:
+                return;
+            case Tools::StaleVerdict::Stale:
+                break;
         }
         _staleReportTimes[peer->getIndex()] = now;
-        LOG_WARN("Peer %zu 外发活跃但超过120s无入站，判定隧道失效并上报", peer->getIndex());
-        printStreamLogThrow(peer, MessageType::SOCKET_ERROR, StreamLog::SEND, 0,
-                             "握手失联超过120s且外发活跃，判定隧道失效，请重建隧道");
+        LOG_WARN("Peer %{public}zu 外发活跃但超过120s无入站，在原socket上重新握手", peer->getIndex());
+        // 判死只重新握手，不换socket、不拆VPN：本端端口保持稳定（对端可凭原端点被动连入），
+        // 系统VPN/路由不受影响。握手应答到达即恢复健康。
+        // 非强制发起：遵守5s限频与在途拦截，刚发过握手（含心跳线程的重试）则本次跳过
+        try {
+            sendInitiation(peer);
+        } catch (const std::exception &e) {
+            // 一般是创建太频繁/握手正在发出，心跳线程稍后自然重试
+            LOG_WARN("Peer %{public}zu 重新握手未发出（心跳线程稍后自然重试）：%{public}s", peer->getIndex(), e.what());
+        }
+    }
+
+    uint32_t Device::localPort() const {
+        return socket.port();
     }
 }; // namespace WireGuard

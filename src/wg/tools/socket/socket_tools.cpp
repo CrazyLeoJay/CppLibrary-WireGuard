@@ -24,6 +24,7 @@
 
 #include "socket_tools.h"
 
+#include <cerrno>
 #include <unistd.h>
 #include <netinet/in.h>
 
@@ -39,9 +40,11 @@ namespace WireGuard {
 
     int UDPSocket::initSocketStart(const std::shared_ptr<uint32_t> &port,
                                    const std::shared_ptr<IPAddress> &bindAddress) {
-        _port = port;
+        // 与 swapSocketFd/resetSocketFd 互斥（递归锁）：resetSocketFd 持锁调用本函数，
+        // _port 的读写统一在 fdOpMutex_ 内
+        std::lock_guard<std::recursive_mutex> lock(fdOpMutex_);
         _bind_address = bindAddress;
-        // 由于存在socket 被迫终端重新创建的情况，这里要先close 关闭一下之前开启的fd
+        // 由于存在socket 被迫中断重新创建的情况，这里要先close 关闭一下之前开启的fd
         close();
         _isFinish.store(false);
 
@@ -51,19 +54,15 @@ namespace WireGuard {
         }
         _fd.store(newFd);
 
-        if (port) {
-            // 如果要绑定端口和指定地址。一般是不指定地址
-            try {
-                if (type == DNS::IPV4) {
-                    bindPortForIpv4(newFd, *port, bindAddress);
-                } else {
-                    bindPortForIpv6(newFd, *port, bindAddress);
-                }
-            } catch (...) {
-                // 绑定失败时清理已创建的fd，防止泄漏（close 会将 _fd 等全部复位）
-                close();
-                throw;
-            }
+        try {
+            // 端口稳定策略：始终显式 bind 并记录（未指定端口时由系统分配，记为首次连接端口；
+            // 指定端口被占用时退让并改记录）。此前未指定端口则不 bind，端口由内核在首次
+            // 发包时临时分配——换一次 fd 就换一个端口，对端记录的本端端点随之失效
+            _port = bindStablePort(newFd, port);
+        } catch (...) {
+            // 绑定失败时清理已创建的fd，防止泄漏（close 会将 _fd 等全部复位）
+            close();
+            throw;
         }
 
         // 处理唤醒通道和多路复用实现
@@ -138,13 +137,9 @@ namespace WireGuard {
             throw WGException("swapSocketFd: 创建新Socket失败");
         }
         try {
-            if (_port) {
-                if (type == DNS::IPV4) {
-                    bindPortForIpv4(newFd, *_port, _bind_address);
-                } else {
-                    bindPortForIpv6(newFd, *_port, _bind_address);
-                }
-            }
+            // 端口稳定：新 fd 绑定到已记录端口（旧 fd 仍持有该端口，SO_REUSEADDR 允许新旧
+            // 并存，报文转给后 bind 的新 fd）；已记录端口意外不可用时退让并改记录
+            _port = bindStablePort(newFd, _port);
             // 从 epoll 移除旧 fd，挂载新 fd；epoll 实例与唤醒管道保持不变，阻塞中的读线程无感知
             epoll_ctl(epoll_fd_, EPOLL_CTL_DEL, _fd.load(), nullptr);
             epoll_event ev{};
@@ -161,8 +156,13 @@ namespace WireGuard {
         if (oldFd != -1) {
             ::close(oldFd);
         }
-        LOG_SOCKET("swapSocketFd: %d -> %d", oldFd, newFd);
+        LOG_SOCKET("swapSocketFd: %d -> %d port=%u", oldFd, newFd, *_port);
         return newFd;
+    }
+
+    uint32_t UDPSocket::port() const {
+        std::lock_guard<std::recursive_mutex> lock(fdOpMutex_);
+        return _port ? *_port : 0;
     }
 
     ssize_t UDPSocket::read(char *buf, size_t len, Endpoint &endpoint) {
@@ -279,34 +279,76 @@ namespace WireGuard {
         LOG_DEBUG("socket close finish");
     }
 
-    void UDPSocket::bindPortForIpv4(const int fd, const uint32_t port, const std::shared_ptr<IPAddress> &bindHost) {
-        sockaddr_in addr{};
-        addr.sin_family = AF_INET;
-        addr.sin_port = htons(port);
+    int UDPSocket::bindPort(const int fd, const std::shared_ptr<IPAddress> &bindHost, const uint32_t port) const {
+        if (type == DNS::IPV4) {
+            sockaddr_in addr{};
+            addr.sin_family = AF_INET;
+            addr.sin_port = htons(static_cast<uint16_t>(port));
 
-        if (bindHost && bindHost->family == IPAddress::IPv4) {
-            addr.sin_addr.s_addr = bindHost->ip.ipv4;
-        } else {
-            addr.sin_addr.s_addr = htonl(INADDR_ANY);
+            if (bindHost && bindHost->family == IPAddress::IPv4) {
+                addr.sin_addr.s_addr = bindHost->ip.ipv4;
+            } else {
+                addr.sin_addr.s_addr = htonl(INADDR_ANY);
+            }
+            if (::bind(fd, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) < 0) {
+                return errno;
+            }
+            return 0;
         }
-        if (::bind(fd, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) < 0) {
-            throw WGException("绑定到端口异常: %d", port);
-        }
-    }
-
-    void UDPSocket::bindPortForIpv6(const int fd, uint32_t port, const std::shared_ptr<IPAddress> &bindHost) {
         sockaddr_in6 addr{};
         addr.sin6_family = AF_INET6;
-        addr.sin6_port = htons(port);
+        addr.sin6_port = htons(static_cast<uint16_t>(port));
 
         if (bindHost && bindHost->family == IPAddress::IPv6) {
-            memcpy(&addr.sin6_addr, &bindHost->ip.ipv6, sizeof(bindHost->ip.ipv6));
+            memcpy(&addr.sin6_addr, bindHost->ip.ipv6, sizeof(bindHost->ip.ipv6));
         } else {
             addr.sin6_addr = in6addr_any;
         }
         if (::bind(fd, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) < 0) {
-            throw WGException("绑定到端口异常: %d", port);
+            return errno;
         }
+        return 0;
+    }
+
+    std::shared_ptr<uint32_t> UDPSocket::bindStablePort(const int fd, const std::shared_ptr<uint32_t> &preferred) {
+        const bool hasPreferred = preferred && *preferred > 0 && *preferred <= 65535;
+        if (hasPreferred) {
+            const int err = bindPort(fd, _bind_address, *preferred);
+            if (err == 0) {
+                return preferred;
+            }
+            // 只有端口被占用才退让；其它绑定错误（绑定地址不可用、无权限等）照旧抛出
+            if (err != EADDRINUSE) {
+                throw WGException("绑定到端口异常: %d", *preferred);
+            }
+        }
+        // 未指定端口，或指定端口被占用：由系统分配端口，并记为新的稳定端口
+        const int err = bindPort(fd, _bind_address, 0);
+        if (err != 0) {
+            throw WGException("绑定到端口异常: errno=%d", err);
+        }
+        const auto actual = std::make_shared<uint32_t>(localPort(fd));
+        if (hasPreferred) {
+            LOG_WARN("监听端口 %{public}u 被占用，切换到 %{public}u 并记录", *preferred, *actual);
+        }
+        return actual;
+    }
+
+    uint32_t UDPSocket::localPort(const int fd) const {
+        if (type == DNS::IPV4) {
+            sockaddr_in addr{};
+            socklen_t len = sizeof(addr);
+            if (::getsockname(fd, reinterpret_cast<sockaddr *>(&addr), &len) < 0) {
+                throw WGException("获取绑定端口异常: errno=%d", errno);
+            }
+            return ntohs(addr.sin_port);
+        }
+        sockaddr_in6 addr{};
+        socklen_t len = sizeof(addr);
+        if (::getsockname(fd, reinterpret_cast<sockaddr *>(&addr), &len) < 0) {
+            throw WGException("获取绑定端口异常: errno=%d", errno);
+        }
+        return ntohs(addr.sin6_port);
     }
 
     void UDPSocket::initEpollFd() {

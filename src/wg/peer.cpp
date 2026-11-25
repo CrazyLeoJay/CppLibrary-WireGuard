@@ -23,6 +23,7 @@
 #include "peer.h"
 #include <algorithm>
 #include "WGException.h"
+#include "tools/peer_stale.h"
 
 namespace WireGuard {
     // C++14：类内 static constexpr 成员被按引用使用时需要类外定义
@@ -157,7 +158,11 @@ namespace WireGuard {
     }
 
     bool Peer::isActive() const {
-        return Clock::now() - lastDataReceived_ <= std::chrono::minutes(2);
+        return Clock::now() - lastDataReceived_ <= Tools::PEER_STALE_WINDOW;
+    }
+
+    TimePoint Peer::lastInboundActivity() const {
+        return lastDataReceived_;
     }
 
     TimePoint Peer::lastOutboundActivity() const {
