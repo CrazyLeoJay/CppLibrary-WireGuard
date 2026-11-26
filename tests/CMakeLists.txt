@@ -39,6 +39,7 @@ add_executable(test_main test_main.cpp
         test_mesh_perf.cpp
         test_socket_port.cpp
         test_peer_stale.cpp
+        test_icmp_echo.cpp
 )
 
 # 链接被测库 + GTest 主函数 + fmt库

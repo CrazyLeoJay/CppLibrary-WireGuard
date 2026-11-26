@@ -25,6 +25,8 @@ add_library(${PROJECT_NAME} STATIC
         tools/wg_dns.cpp
         tools/conf_file.h
         tools/conf_file.cpp
+        tools/icmp_echo.h
+        tools/icmp_echo.cpp
         tools/socket/socket_tools.cpp
         tools/socket/socket_tools.h
         tools/wg_stream_log.cpp

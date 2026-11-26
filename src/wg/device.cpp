@@ -29,6 +29,7 @@
 #include "WGException.h"
 #include "pipwait.h"
 #include "tools.h"
+#include "tools/icmp_echo.h"
 #include "tools/peer_stale.h"
 #include <cerrno>
 #include <cstddef>
@@ -895,8 +896,50 @@ namespace WireGuard {
             }
         }
 
+        // 代答发往本端隧道地址的 ICMP/ICMPv6 echo request（命中后请求不再写入网卡）
+        if (answerIcmpEcho(result.data(), result.size())) {
+            return;
+        }
+
         // 将解密的数据写入网卡进行返回
         sendToLocal(result.data(), actualLen);
+    }
+
+    bool Device::answerIcmpEcho(const uint8_t *data, const size_t len) {
+        if (config.addresses.empty()) {
+            return false; // 宿主未下发本端地址：不代答
+        }
+        std::vector<uint8_t> reply;
+        if (!Tools::buildEchoReply(data, len, config.addresses, reply)) {
+            return false; // 不是发往本端地址的 echo request：照旧交给网卡
+        }
+        // 请求已被核心消费（鸿蒙不会把内核生成的回包送回VPN网卡，交给网卡也不会有回包）。
+        // 回包按目的地址（请求的源地址）经 AllowedIPs 选 Peer，与出站包同一路由
+        std::shared_ptr<Peer> peer;
+        try {
+            const auto ph = Tools::readPacketEndpoint(reply.data(), reply.size());
+            peer = allowedIps.findPeer(ph.dst.address);
+            if (!peer) {
+                LOG_WARN("ICMP echo 代答：目的 %{public}s 没有匹配到Peer，丢弃", ph.dst.address.toIpStr().c_str());
+                return true;
+            }
+        } catch (const std::exception &e) {
+            LOG_WARN("ICMP echo 代答：解析回包目的地址失败：%{public}s", e.what());
+            return true;
+        }
+        if (!peer->isCanSendData()) {
+            // 会话未就绪：与出站包一致，缓存回包并发起握手
+            cacheSendPacketAndPeerInit(peer, reply);
+            return true;
+        }
+        try {
+            peer->needsReKey();
+            encryptPacketAndSendSocket(peer, reply.data(), reply.size());
+        } catch (const std::exception &) {
+            // 密钥失效等加密异常：同样缓存回包并发起握手
+            cacheSendPacketAndPeerInit(peer, reply);
+        }
+        return true;
     }
 
     void Device::indexMapClear() {

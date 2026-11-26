@@ -318,6 +318,19 @@ namespace WireGuard {
         void handleData(const char *data, const size_t &len, const Endpoint &endpoint);
 
         /**
+         * 代答发往本端隧道地址的 ICMP/ICMPv6 echo request（报文逻辑见 tools/icmp_echo.h）
+         *
+         * 由读线程在解密之后、写入网卡之前调用。命中时直接构造 echo reply，按目的地址
+         * 经 AllowedIPs 选 Peer 发回，请求不再写入网卡——HarmonyOS 不会把内核生成的回包
+         * 送回三方 VPN 网卡，交给网卡有去无回。未下发本端地址（config.addresses 为空）时不代答。
+         *
+         * @param data 解密后的 IP 包
+         * @param len 包长
+         * @return true=已代答（或已消费：无路可回），调用方不再写入网卡；false=照旧写入网卡
+         */
+        bool answerIcmpEcho(const uint8_t *data, const size_t len);
+
+        /**
          * _receiverIndexPeers和_keypairIndexPeers清理
          * 在心跳轮询时调用，用于检查索引是否过期，防止内存溢出
          */
