@@ -298,6 +298,9 @@ namespace WireGuard {
         std::shared_ptr<IPAddress> bind_address{nullptr};
         std::vector<std::string> excludedApplications; // 排除的应用包名列表
         std::vector<std::string> includedApplications; // 包含的应用包名列表
+        // 本端隧道接口地址（v4/v6）：核心据此代答发往本端的 ICMP/ICMPv6 echo request。
+        // 为空表示宿主未下发，不代答
+        std::vector<IPAddress> addresses{};
     };
 
     /**
