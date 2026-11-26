@@ -789,6 +789,33 @@ void GetDeviceConfig(napi_env env, napi_value arg, WireGuard::DeviceConfig &devi
         };
         getForArray<std::string>(env, arg, "includedApplications", device.includedApplications, callback);
     }
+
+    // 读取 addresses（可选 IPAddress 数组）：本端隧道地址，核心据此代答发往本端的 ICMP/ICMPv6
+    // echo request——HarmonyOS 不会把内核生成的回包送回 VPN 网卡，不下发则不代答
+    if (isHasProp(env, arg, "addresses")) {
+        napi_value nvAddresses;
+        napi_get_named_property(env, arg, "addresses", &nvAddresses);
+        bool isArray = false;
+        napi_is_array(env, nvAddresses, &isArray);
+        uint32_t length = 0;
+        if (isArray) {
+            napi_get_array_length(env, nvAddresses, &length);
+        }
+        for (uint32_t i = 0; i < length; ++i) {
+            napi_value nvItem;
+            napi_get_element(env, nvAddresses, i, &nvItem);
+            WireGuard::IPAddress address{};
+            try {
+                GetIPAddress(env, nvItem, address);
+            } catch (const std::exception &e) {
+                // 代答是增强能力：单个地址解析失败只跳过它，不能因此让连接失败
+                LOG_WARN("本端隧道地址解析失败，该地址不代答 ICMP echo: %{public}s", e.what());
+                continue;
+            }
+            device.addresses.push_back(address);
+        }
+        LOG_INFO("本端隧道地址 %{public}zu 个（ICMP echo 代答）", device.addresses.size());
+    }
 }
 void GetPeer(napi_env env, napi_value arg, WireGuard::PeerConfig &peer) {
     // publicKey

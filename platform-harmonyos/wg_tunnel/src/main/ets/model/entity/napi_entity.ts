@@ -19,6 +19,7 @@ export interface DeviceConfig {
   privateKey: string; // 本地私钥
   listenerPort?: number; //本地监听端口(空或0=系统分配；首次连接后端口保持稳定，非手动重建沿用；被占用时退让到别的端口)
   bindAddress?: IPAddress; // 绑定本地ip，一般是null，如果有多网卡情况，可以指定ip监听。
+  addresses?: IPAddress[]; // 本端隧道地址（v4/v6）。核心据此代答发往本端的 ICMP/ICMPv6 echo request；不传则不代答
 }
 
 /**

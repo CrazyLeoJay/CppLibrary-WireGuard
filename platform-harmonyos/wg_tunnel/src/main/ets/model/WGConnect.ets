@@ -19,7 +19,7 @@ import { WGDBConf, WGDeviceConfig } from './entity/WGConfigEntity';
 import { vpnExtension } from '@kit.NetworkKit';
 import { LLog } from '../tools/LLog';
 import WGAppException from '../error/WGAppException';
-import { IPAddressArea, PeerConfig, StreamLogMessage, AppFilterMode, Endpoint } from './entity/napi_entity';
+import { IPAddress, IPAddressArea, PeerConfig, StreamLogMessage, AppFilterMode, Endpoint } from './entity/napi_entity';
 import { resolveAppFilterMode } from './entity/AppFilterMode';
 import { RouteSkipSummary, buildRouteSkipWarning } from './RouteSkipPolicy';
 import { isIpLiteral } from './ParamsRegex';
@@ -412,6 +412,12 @@ export async function makeWGConf2VpnStartConfig(conf: WGDBConf): Promise<WGDevic
       deviceName: conf.name,
       privateKey: conf.conf.inter.privateKey,
       listenerPort: conf.conf.inter.listenerPort,
+      // 本端隧道地址：核心据此代答发往本端的 ICMP/ICMPv6 echo request。
+      // HarmonyOS 不会把内核生成的回包送回 VPN 网卡，不代答则隧道地址 ping 不通
+      addresses: Tools.getIpAreas(conf.conf.inter).map((area: IPAddressArea): IPAddress => {
+        // 历史数据的 IPv6 可能带方括号，这里先剥除
+        return { ip: stripIpv6Brackets(area.address.ip), isIpv4: area.address.isIpv4 } as IPAddress
+      }),
     },
     peers: peers,
   }
