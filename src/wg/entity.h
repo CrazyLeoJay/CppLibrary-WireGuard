@@ -281,6 +281,26 @@ namespace WireGuard {
         std::string toIpLog() const;
     };
 
+    /**
+     * 域名解析偏好：对端端点由域名解析得到时决定地址族的尝试顺序
+     * 取值与宿主侧 DnsResolveMode 一致，由宿主原样下发
+     */
+    enum class DnsPrefer : uint8_t {
+        PREFER_IPV4 = 0, // 优先 IPv4，解析失败回退 IPv6
+        PREFER_IPV6 = 1, // 优先 IPv6，解析失败回退 IPv4
+        FORCE_IPV6 = 2, // 只解析 IPv6
+        FORCE_IPV4 = 3, // 只解析 IPv4
+    };
+
+    /**
+     * 域名解析范围：本地 DNS 可能对自家域名返回 NAT 回流的内网地址
+     * 取值与宿主侧 DnsScope 一致，由宿主原样下发
+     */
+    enum class DnsScope : uint8_t {
+        PREFER_WAN = 0, // 优先广域网地址：系统解析为私网 IPv4 时向公网 DNS 直查
+        PREFER_LOCAL = 1, // 保留本地解析结果
+    };
+
     // 可空值使用 shared 可以支持多次start启动，防止空指针
     struct PeerConfig {
         PublicKey public_key{};
@@ -288,6 +308,15 @@ namespace WireGuard {
         std::vector<IpAddressArea> allowedIps{};
         std::shared_ptr<SymmetricKey> pre_share_key{}; // 预共享密钥。可选，用于提升安全性
         uint32_t keepaliveInterval{25}; // 我们默认是需要心跳包的
+        /**
+         * 对端域名：端点由域名解析得到时由宿主下发，为空表示端点是固定 IP。
+         * 核心据此自己维护端点（见 tools/peer_domain.h）：握手持续失败、或握手包来源
+         * 与端点不一致时重新解析并更新端点，不依赖宿主
+         */
+        std::string domain{};
+        /** 域名解析偏好与范围，仅 domain 非空时有意义 */
+        DnsPrefer dnsPrefer{DnsPrefer::PREFER_IPV4};
+        DnsScope dnsScope{DnsScope::PREFER_WAN};
     };
 
 

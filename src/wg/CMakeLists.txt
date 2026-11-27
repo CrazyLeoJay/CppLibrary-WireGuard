@@ -27,6 +27,8 @@ add_library(${PROJECT_NAME} STATIC
         tools/conf_file.cpp
         tools/icmp_echo.h
         tools/icmp_echo.cpp
+        tools/peer_domain.h
+        tools/peer_domain.cpp
         tools/socket/socket_tools.cpp
         tools/socket/socket_tools.h
         tools/wg_stream_log.cpp
