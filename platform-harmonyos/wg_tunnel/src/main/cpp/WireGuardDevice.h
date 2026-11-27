@@ -83,6 +83,7 @@ namespace wg_napi {
     napi_value UpdatePeerEndpoint(napi_env env, napi_callback_info info);
     napi_value GetLocalPort(napi_env env, napi_callback_info info);
     napi_value HandshakePeer(napi_env env, napi_callback_info info);
+    napi_value ResolvePeerEndpoint(napi_env env, napi_callback_info info);
     napi_value Close(napi_env env, napi_callback_info info);
 
     void GetConnectConfig(napi_env env, napi_value arg, WireGuard::DeviceRegisterConfig &config);

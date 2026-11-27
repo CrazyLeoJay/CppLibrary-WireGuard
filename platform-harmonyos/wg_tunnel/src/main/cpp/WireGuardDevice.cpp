@@ -192,6 +192,7 @@ napi_value Init(napi_env env, napi_value exports) {
         {"updatePeerEndpoint", nullptr, UpdatePeerEndpoint, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"getLocalPort", nullptr, GetLocalPort, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"handshakePeer", nullptr, HandshakePeer, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"resolvePeerEndpoint", nullptr, ResolvePeerEndpoint, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"close", nullptr, Close, nullptr, nullptr, nullptr, napi_default, nullptr},
     };
 
@@ -549,7 +550,8 @@ napi_value UpdatePeerEndpoint(napi_env env, napi_callback_info info) {
         GetEndpoint(env, args[1], endpoint);
 
         // 端点热更新（会话/密钥/TUN/socket都不动）：本端端口保持稳定，
-        // 宿主更新后调用handshakePeer主动握手，对端即学到当前端点
+        // 宿主更新后调用handshakePeer主动握手，对端即学到当前端点。
+        // 仅用于固定IP端点；域名端点由C层自己解析维护（见 resolvePeerEndpoint），不走这里
         if (!deviceHelper->device->updatePeerEndpoint(
             peers[static_cast<size_t>(peerIndex)].public_key, endpoint)) {
             throw WireGuard::WGException("updatePeerEndpoint 未找到对应Peer");
@@ -619,6 +621,52 @@ napi_value HandshakePeer(napi_env env, napi_callback_info info) {
         return result;
     } catch (const std::exception &e) {
         std::string error("handshakePeer 异常: ");
+        error += e.what();
+        LOG_ERROR("%{public}s", error.data());
+        napi_throw_error(env, TAG.data(), error.data());
+        return nullptr;
+    }
+}
+
+napi_value ResolvePeerEndpoint(napi_env env, napi_callback_info info) {
+    napi_value jsThis;
+    size_t argc = 1;
+    napi_value args[argc];
+    args[0] = nullptr;
+    napi_get_cb_info(env, info, &argc, args, &jsThis, nullptr);
+    LOG_DEBUG("NAPI ResolvePeerEndpoint");
+    DevicePeerHelper *deviceHelper = nullptr;
+    auto state = napi_unwrap(env, jsThis, reinterpret_cast<void **>(&deviceHelper));
+    if (state != napi_ok || deviceHelper == nullptr) {
+        napi_throw_error(env, TAG.data(), "对象获取失败");
+        return nullptr;
+    }
+    try {
+        if (!deviceHelper->configPtr || !deviceHelper->device) {
+            throw WireGuard::WGException("Device 尚未构造，请先使用 new WireGuardDevice(config) 创建设备");
+        }
+
+        // 参数：peerIndex（构建配置中的Peer顺序，公钥经configPtr映射到设备Peer表）
+        int32_t peerIndex = -1;
+        if (args[0] == nullptr || napi_get_value_int32(env, args[0], &peerIndex) != napi_ok || peerIndex < 0) {
+            throw WireGuard::WGException("resolvePeerEndpoint 参数peerIndex必须是非负数字");
+        }
+        const auto &peers = deviceHelper->configPtr->peers;
+        if (static_cast<size_t>(peerIndex) >= peers.size()) {
+            throw WireGuard::WGException("resolvePeerEndpoint peerIndex越界");
+        }
+
+        // 只入队即返回：域名解析是阻塞调用，由C层独立线程完成，地址变了或被提醒时强制握手。
+        // false=未受理（该Peer不是域名端点），宿主可改用handshakePeer
+        const bool accepted = deviceHelper->device->resolvePeerEndpoint(
+            peers[static_cast<size_t>(peerIndex)].public_key);
+        LOG_INFO("resolvePeerEndpoint peer=%{public}d 受理%{public}s", peerIndex,
+                 accepted ? "成功" : "失败(非域名端点)");
+        napi_value result;
+        napi_get_boolean(env, accepted, &result);
+        return result;
+    } catch (const std::exception &e) {
+        std::string error("resolvePeerEndpoint 异常: ");
         error += e.what();
         LOG_ERROR("%{public}s", error.data());
         napi_throw_error(env, TAG.data(), error.data());
@@ -817,6 +865,24 @@ void GetDeviceConfig(napi_env env, napi_value arg, WireGuard::DeviceConfig &devi
         LOG_INFO("本端隧道地址 %{public}zu 个（ICMP echo 代答）", device.addresses.size());
     }
 }
+/** 读取可选的枚举属性：缺省（属性不存在或为 undefined/null）取默认值 0，超出取值范围则抛出 */
+uint32_t getOptionalEnumProp(napi_env env, napi_value obj, const std::string propertyName, const uint32_t maxValue) {
+    napi_value nvValue;
+    if (napi_get_named_property(env, obj, propertyName.c_str(), &nvValue) != napi_ok) {
+        throw WireGuard::WGException("获取属性 %s 失败", propertyName.c_str());
+    }
+    napi_valuetype type;
+    napi_typeof(env, nvValue, &type);
+    if (type == napi_undefined || type == napi_null) {
+        return 0;
+    }
+    const uint32_t value = getPropUint32_t(env, obj, propertyName);
+    if (value > maxValue) {
+        throw WireGuard::WGException("属性 %s 取值超出范围：%u", propertyName.c_str(), value);
+    }
+    return value;
+}
+
 void GetPeer(napi_env env, napi_value arg, WireGuard::PeerConfig &peer) {
     // publicKey
     peer.public_key = getPropToDecodeBase64WGKey(env, arg, "publicKey");
@@ -856,6 +922,22 @@ void GetPeer(napi_env env, napi_value arg, WireGuard::PeerConfig &peer) {
             LOG_WARN("属性 keepaliveInterval 未获取到，默认为 0");
             peer.keepaliveInterval = 0;
         }
+    }
+
+    // domain（可选）：端点由域名解析得到时由宿主下发，核心据此自己维护端点
+    // （握手持续失败、握手包来源与端点不一致时重解析，见 tools/peer_domain.h）。
+    // ArkTS 的可选字段未赋值时以 undefined 传入，按类型判断而不是按属性是否存在
+    napi_value nvDomain;
+    napi_get_named_property(env, arg, "domain", &nvDomain);
+    napi_valuetype domainType;
+    napi_typeof(env, nvDomain, &domainType);
+    if (domainType == napi_string) {
+        peer.domain = getPropString(env, arg, "domain");
+        // 解析偏好与范围（可选，仅 domain 非空时有意义）：取值与宿主侧 DnsResolveMode / DnsScope 一致
+        peer.dnsPrefer = static_cast<WireGuard::DnsPrefer>(getOptionalEnumProp(env, arg, "dnsMode", 3));
+        peer.dnsScope = static_cast<WireGuard::DnsScope>(getOptionalEnumProp(env, arg, "dnsScope", 1));
+        LOG_INFO("域名端点 %{public}s（解析偏好 %{public}u，范围 %{public}u）", peer.domain.c_str(),
+                 static_cast<uint32_t>(peer.dnsPrefer), static_cast<uint32_t>(peer.dnsScope));
     }
 }
 

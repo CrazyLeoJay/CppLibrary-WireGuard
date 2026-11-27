@@ -111,8 +111,9 @@ export class WireGuardDevice {
   async resetSocket(): Promise<number>;
 
   /**
-   * 运行时热更新指定Peer端点（域名端点网络切换重解析后调用）：
+   * 运行时热更新指定Peer端点：
    * 只更新Peer发送目标，会话/密钥/TUN/socket全保留，本端端口不变。
+   * 仅用于固定IP端点；域名端点由C层自己解析维护，见 resolvePeerEndpoint。
    * @param peerIndex 构建配置中的Peer序号
    * @param endpoint 新端点（address:{ip,isIpv4}, port）
    */
@@ -136,6 +137,17 @@ export class WireGuardDevice {
    */
   // @ts-ignore
   async handshakePeer(peerIndex: number): Promise<boolean>;
+
+  /**
+   * 提醒C层重新解析指定Peer的域名（域名端点由C层自己维护：网络切换等场景宿主只发提醒，
+   * 不解析域名、不下发IP）。
+   * 解析在C层独立线程进行：地址变了更新端点并强制握手，地址没变也握手
+   * （让对端学到当前网络的源地址）；会话/密钥/TUN/socket全保留。
+   * @param peerIndex 构建配置中的Peer序号
+   * @returns 是否已受理（false=该Peer不是域名端点，改用 handshakePeer）
+   */
+  // @ts-ignore
+  async resolvePeerEndpoint(peerIndex: number): Promise<boolean>;
 
   // @ts-ignore
   async close(): Promise<void>;

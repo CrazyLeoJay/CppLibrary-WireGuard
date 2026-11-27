@@ -31,6 +31,11 @@ export interface PeerConfig {
   allowedIps: IPAddressArea[]; // 允许访问的IP规则 必须有，通过这个去选择流量
   preSharedKey?: string; // 预共享密钥。可选
   keepaliveInterval?: number; // 保活时间间隔 s
+  // 以下三项仅端点由域名解析得到时下发：核心据此自己维护端点（握手持续失败、握手包来源与端点
+  // 不一致时重新解析），宿主在网络切换时只需发提醒（resolvePeerEndpoint）。固定IP端点不传
+  domain?: string; // 对端域名
+  dnsMode?: DnsResolveMode; // 域名解析偏好
+  dnsScope?: DnsScope; // 域名解析范围
 }
 
 /**

@@ -60,7 +60,6 @@ export class VpnSessionManager {
   private currentConfig?: WGDeviceConfig;
   private currentDbConf?: WGDBConf;
   private currentConfigId?: number;
-  private hasDomainEndpoint: boolean = false;
   private isReconnecting: boolean = false;
   /** 重建（restart）全流程进行中：期间SOCKET_ERROR触发的重复重建直接忽略 */
   private isRestarting: boolean = false;
@@ -69,7 +68,7 @@ export class VpnSessionManager {
   /** 链路连续异常计数（SOCKET_ERROR递增，成功入站/建链成功清零）：分级恢复用 */
   private linkFailCount: number = 0;
   /** 网络事件去抖定时器：WiFi开关抖动期系统连发netAvailable/propertiesChange，
-   *  合并窗口内只处理最后一次（每次完整DNS重解析会阻塞主线程~2s并放大事件风暴） */
+   *  合并窗口内只处理最后一次（每次处理都会触发域名重解析与握手，并放大事件风暴） */
   private netChangeDebounceTimer?: number;
   /** SOCKET_ERROR 的 CommonEvent 发布限流时刻：冷却内不重复publish（CES风暴被系统击杀教训） */
   private lastSocketErrorPublishAt: number = 0;
@@ -177,7 +176,6 @@ export class VpnSessionManager {
     }
 
     this.currentConfig = undefined;
-    this.hasDomainEndpoint = false;
     this.isReconnecting = false;
 
     WireGuard.config.status.vpnStop();
@@ -221,7 +219,6 @@ export class VpnSessionManager {
       this.vpnConnection = undefined;
       this.unregisterNetConnection();
       this.currentConfig = undefined;
-      this.hasDomainEndpoint = false;
       this.isReconnecting = false;
       VPNChangeHelperV2.startVpnThrow('切换配置失败：新配置准备(含DNS解析)失败');
       return;
@@ -240,11 +237,11 @@ export class VpnSessionManager {
     //    VEA进程保持存活（允许关闭但保留可加速用户下次启动重试）
     this.currentConfigId = configId;
     this.currentDbConf = wgDbConf;
-    this.currentConfig = undefined;
+    this.currentConfig = newConfig;
     this.isReconnecting = false;
     const started = await this.startVpnInternal(configId, newConfig, false);
     if (started) {
-      LLog.info(TAG, this.hasDomainEndpoint ? "域名配置" : "非域名配置")
+      LLog.info(TAG, this.checkHasDomainEndpoint(wgDbConf) ? "域名配置" : "非域名配置")
       this.registerNetConnection();
     } else {
       LLog.warn(TAG, '切换后新配置启动失败，已上报错误，VEA保持存活等待用户重试');
@@ -305,7 +302,6 @@ export class VpnSessionManager {
       }
       this.vpnConnection = undefined;
       this.currentConfig = newConfig;
-      this.hasDomainEndpoint = this.checkHasDomainEndpoint(dbConf);
       this.isReconnecting = false;
 
       // 3. 建新：失败按退避本地重试（网络切换竞态窗口通常秒级），不再一次失败即
@@ -321,7 +317,7 @@ export class VpnSessionManager {
         const started = await this.startVpnInternal(restartConfigId, newConfig, false, false);
         if (started) {
           // 重连后握手维护由C层心跳线程接管；重新注册网络监听
-          LLog.info(TAG, this.hasDomainEndpoint ? "域名配置" : "非域名配置")
+          LLog.info(TAG, this.checkHasDomainEndpoint(dbConf) ? "域名配置" : "非域名配置")
           this.linkFailCount = 0;
           this.registerNetConnection();
           return;
@@ -366,12 +362,11 @@ export class VpnSessionManager {
       }
       const config = await makeWGConf2VpnStartConfig(wgDbConf);
       this.currentConfig = config;
-      this.hasDomainEndpoint = this.checkHasDomainEndpoint(wgDbConf);
       const started = await this.startVpnInternal(id, config, terminateOnFailure);
       if (started) {
-        // 统一注册网络变化监听：网络变化后域名端点重解析并热切换端点，
+        // 统一注册网络变化监听：网络变化后域名端点提醒C层重新解析（C层解析后强制握手），
         // IP端点直接重新握手（socket不变，本端端口保持稳定）
-        LLog.info(TAG, this.hasDomainEndpoint ? "域名配置" : "非域名配置")
+        LLog.info(TAG, this.checkHasDomainEndpoint(wgDbConf) ? "域名配置" : "非域名配置")
         this.registerNetConnection();
       }
       return started;
@@ -613,7 +608,7 @@ export class VpnSessionManager {
     WireGuard.event.publishVpnStreamLogs(msg);
   }
 
-  // ===== 网络监听与调整（域名端点重解析热切换 / IP端点重新握手，socket均不变） =====
+  // ===== 网络监听与调整（域名端点提醒C层重解析 / IP端点重新握手，socket均不变） =====
 
   private checkHasDomainEndpoint(dbConf: WGDBConf): boolean {
     for (const peer of dbConf.conf.peers) {
@@ -663,9 +658,8 @@ export class VpnSessionManager {
 
   /**
    * 网络变化去抖（1s合并窗口）：WiFi开关抖动期系统会在数秒内连发
-   * netAvailable/propertiesChange 多次，逐条处理=多次完整DNS重解析
-   * （主线程getAddressesByName阻塞~2s）+多次漫游+事件风暴（实测被CES
-   * 限流告警后进程遭OnRemoteDied击杀）。合并为窗口至多一次处理。
+   * netAvailable/propertiesChange 多次，逐条处理=多次域名重解析+握手
+   * +事件风暴（实测被CES限流告警后进程遭OnRemoteDied击杀）。合并为窗口至多一次处理。
    */
   private scheduleNetworkChanged(): void {
     if (this.netChangeDebounceTimer != undefined) {
@@ -732,76 +726,18 @@ export class VpnSessionManager {
       LLog.info(TAG, '网络变化但当前无默认网络，跳过（等待网络可用）');
       return;
     }
-    // 不换socket：本端端口保持稳定，旧socket在新网络上继续可用
-    if (this.hasDomainEndpoint) {
-      // 域名端点：重解析DNS，解析变了热切换端点（不拆系统VPN）
-      this.runLightRecovery(() => this.onDomainNetworkChanged());
-      return;
-    }
+    // 不换socket：本端端口保持稳定，旧socket在新网络上继续可用。
+    // 域名端点：提醒C层重新解析域名（C层解析后强制握手，不拆系统VPN）；
     // IP端点：网络收敛后强制握手一次，让对端立刻学到新网络的源地址端口
     // （keepalive=0时否则要等有流量，对端才会更新端点）
     this.runLightRecovery(async () => {
       this.isReconnecting = true;
       try {
-        LLog.info(TAG, '网络切换：重新握手（socket不变）');
-        await this.requireVpnConnection().handshakeAll();
+        LLog.info(TAG, '网络切换：刷新端点并重新握手（socket不变）');
+        await this.requireVpnConnection().refreshEndpoints();
       } finally {
         this.isReconnecting = false;
       }
     });
-  }
-
-  /** 域名端点的网络变化处理：重解析DNS，解析变了热切换端点，否则只重新握手 */
-  private async onDomainNetworkChanged(): Promise<void> {
-    this.isReconnecting = true;
-    LLog.info(TAG, "网络环境变化，开始重新解析域名");
-    try {
-      const newConfig = await makeWGConf2VpnStartConfig(this.currentDbConf!);
-      const endpointChanged = this.checkEndpointChanged(this.currentConfig!, newConfig);
-      if (!endpointChanged) {
-        // 解析结果未变：端点无需动，重新握手让对端学到新网络的源地址
-        LLog.info(TAG, "域名解析结果未变化，重新握手（socket不变）");
-        await this.requireVpnConnection().handshakeAll();
-        return;
-      }
-      // 解析结果已变化：热切换——逐peer更新端点（C层会话/密钥保留，TUN/路由/系统VPN
-      // 不动，用户无感），每个端点更新后强制握手；热切失败才退整体重建兜底
-      LLog.info(TAG, "域名解析结果已变化，热切换Peer端点");
-      if (this.vpnConnection == undefined) {
-        LLog.warn(TAG, 'vpnConnection为空，转整体重建');
-        await this.restart(this.currentConfigId);
-        return;
-      }
-      try {
-        for (let i = 0; i < newConfig.peers.length; i++) {
-          await this.vpnConnection.updatePeerEndpoint(i, newConfig.peers[i].endpoint);
-        }
-        this.currentConfig = newConfig;
-        LLog.info(TAG, "Peer端点热切换完成，VPN未中断");
-      } catch (e2) {
-        LLog.warn(TAG, `端点热切换失败，退整体重建: ${JSON.stringify(e2)}`);
-        await this.restart(this.currentConfigId);
-      }
-    } catch (e) {
-      LLog.error(TAG, `网络变化重连异常: ${JSON.stringify(e)}`);
-    } finally {
-      this.isReconnecting = false;
-    }
-  }
-
-  private checkEndpointChanged(oldConfig: WGDeviceConfig, newConfig: WGDeviceConfig): boolean {
-    if (oldConfig.peers.length !== newConfig.peers.length) {
-      return true;
-    }
-    for (let i = 0; i < oldConfig.peers.length; i++) {
-      const oldPeer = oldConfig.peers[i];
-      const newPeer = newConfig.peers[i];
-      if (oldPeer.endpoint.address.ip !== newPeer.endpoint.address.ip ||
-        oldPeer.endpoint.address.isIpv4 !== newPeer.endpoint.address.isIpv4) {
-        LLog.info(TAG, `Peer[${i}] 端点变化: ${oldPeer.endpoint.address.ip} -> ${newPeer.endpoint.address.ip}`);
-        return true;
-      }
-    }
-    return false;
   }
 }

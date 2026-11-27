@@ -19,7 +19,7 @@ import { WGDBConf, WGDeviceConfig } from './entity/WGConfigEntity';
 import { vpnExtension } from '@kit.NetworkKit';
 import { LLog } from '../tools/LLog';
 import WGAppException from '../error/WGAppException';
-import { IPAddress, IPAddressArea, PeerConfig, StreamLogMessage, AppFilterMode, Endpoint } from './entity/napi_entity';
+import { IPAddress, IPAddressArea, PeerConfig, StreamLogMessage, AppFilterMode, DnsResolveMode, DnsScope } from './entity/napi_entity';
 import { resolveAppFilterMode } from './entity/AppFilterMode';
 import { RouteSkipSummary, buildRouteSkipWarning } from './RouteSkipPolicy';
 import { isIpLiteral } from './ParamsRegex';
@@ -70,7 +70,7 @@ export class VpnConnHelper {
    * 运行时重建底层socket（保留会话与epoll），并等待新fd的protect完成。
    * 仅用于进程冻结恢复：冻结期间旧fd的网络路径可能已失效。新fd绑定到已记录的本端
    * 端口——端口不因换fd而变化，对端凭原端点仍可被动发起握手。网络切换与握手失联
-   * 都不换fd（握手失联由C层在原socket上重新握手，网络切换靠重新握手/数据包漫游）。
+   * 都不换fd（握手失联由C层在原socket上重新握手，网络切换靠C层重解析域名端点/重新握手）。
    *
    * C层swapSocket返回前会同步触发fd变更回调（NAPI主线程直调），此处等待回调中
    * 发起的protect(newFd)完成后才返回，密封"新fd未保护先发包"的路由回环窗口。
@@ -94,26 +94,21 @@ export class VpnConnHelper {
   }
 
   /**
-   * 运行时热更新Peer端点（域名端点网络切换重解析后的无缝切换）：
-   * C层只更新Peer发送目标，会话/密钥/TUN/socket全保留，本端端口不变，不拆隧道。
-   * 更新后强制握手，对端即学到当前端点。
+   * 网络切换后刷新全部Peer的端点（会话/密钥/TUN/socket全保留，本端端口不变，不拆隧道）：
+   * - 域名端点：提醒C层重新解析域名。解析是阻塞调用，由C层独立线程完成——地址变了更新
+   *   端点并强制握手，地址没变也握手（让对端学到当前网络的源地址）
+   * - 固定IP端点：无域名可解析，直接强制握手
    *
-   * @param peerIndex 构建配置中的Peer序号
-   * @param endpoint 新端点
-   * @throws WGAppException 端点更新失败（peerIndex越界/Peer未找到），调用方可转整体重建兜底
+   * 这里不做域名解析：域名端点由C层按域名维护，网络切换的重解析与握手失联时的自愈都在C层，
+   * 宿主只发提醒。
    */
-  async updatePeerEndpoint(peerIndex: number, endpoint: Endpoint): Promise<void> {
-    // 先更新本地运行时配置的端点（其中记录的是DNS解析后的IP而非域名），
-    // await期间并发读取本地配置也能拿到一致状态；native失败时调用方
-    // 走restart从dbConf重新解析重建，无残留不一致
-    if (peerIndex >= 0 && peerIndex < this.config.peers.length) {
-      this.config.peers[peerIndex].endpoint = endpoint;
+  async refreshEndpoints(): Promise<void> {
+    for (let i = 0; i < this.config.peers.length; i++) {
+      const accepted = await this.client.resolvePeerEndpoint(i)
+      if (!accepted) {
+        await this.handshakePeer(i)
+      }
     }
-    await this.client.updatePeerEndpoint(peerIndex, endpoint)
-    // 端点已指向新地址：立即强制握手，响应到达=新端点链路连通实锤
-    // （状态条经握手响应流日志回到"已连接"即是验证通过的证据）
-    await this.handshakePeer(peerIndex)
-    LLog.info(TAG, `updatePeerEndpoint完成 peer=${peerIndex} -> ${endpoint.address.ip}:${endpoint.port}`)
   }
 
   /**
@@ -342,6 +337,9 @@ export function makeVpnConfig(config: WGDeviceConfig): VpnConfigBuildResult {
  * - 如果端点已经是直接IP地址，直接使用
  * - 如果端点是域名，根据 dnsMode（默认优先IPv4/优先IPv6/强制IPv6/强制IPv4）解析
  *
+ * 域名端点在这里解析一次只为了给出起始端点（解析失败即报错、不启动）；同时把域名与解析偏好
+ * 随配置下发，之后端点由C层按域名自己维护（网络切换、握手失联时重解析）。
+ *
  * @param conf 数据库配置
  * @returns VPN设备配置
  * @throws WGAppException 域名解析失败时抛出异常
@@ -351,6 +349,9 @@ export async function makeWGConf2VpnStartConfig(conf: WGDBConf): Promise<WGDevic
     const value = item.endpoint.ipStrOrDomain;
     let ip: string;
     let isIpv4: boolean;
+    let domain: string | undefined = undefined; // 端点由域名解析得到时，域名与解析偏好一并下发给C层
+    let dnsMode: DnsResolveMode | undefined = undefined;
+    let dnsScope: DnsScope | undefined = undefined;
 
     if (await native.isIpAddress(value)) {
       // 直接IP地址，无需DNS解析
@@ -369,6 +370,9 @@ export async function makeWGConf2VpnStartConfig(conf: WGDBConf): Promise<WGDevic
       // 否则传回 inet_pton(AF_INET6, ...) 时会解析失败
       ip = stripIpv6Brackets(ip);
       isIpv4 = await WireGuard.Tools.isIpv4(ip);
+      domain = item.endpoint.ipStrOrDomain;
+      dnsMode = mode;
+      dnsScope = scope;
     }
 
     return {
@@ -382,7 +386,10 @@ export async function makeWGConf2VpnStartConfig(conf: WGDBConf): Promise<WGDevic
       },
       allowedIps: item.allowedIPs,
       preSharedKey: item.preSharedKey,
-      keepaliveInterval: item.keepaliveInterval
+      keepaliveInterval: item.keepaliveInterval,
+      domain: domain,
+      dnsMode: dnsMode,
+      dnsScope: dnsScope,
    } as PeerConfig
    }))
 
