@@ -26,6 +26,8 @@
 #include "allowedips.h"
 #include "entity.h"
 #include "pipwait.h"
+#include "tools/peer_domain.h"
+#include <condition_variable>
 #include <random>
 #include <thread>
 #include <unordered_map>
@@ -91,6 +93,15 @@ namespace WireGuard {
         static constexpr int SEND_FAILURE_REPORT_THRESHOLD = 3;
         /** 各Peer最后一次判死处置（重新握手）时间（仅心跳线程访问，无锁） */
         std::unordered_map<size_t, TimePoint> _staleReportTimes{};
+        // =============== 域名端点重解析任务 ===============
+        // DNS 是阻塞调用（网络不通时可达数秒），不能在收包线程（持有索引锁）或
+        // 心跳线程（负责握手/心跳）里进行，由独立线程执行
+        std::thread _loopDomainResolveTask{};
+        mutable std::mutex _domainResolveMutex{};
+        std::condition_variable _domainResolveCv{};
+        /** 待解析队列（_domainResolveMutex 保护） */
+        std::vector<Tools::DomainResolveRequest> _domainResolveQueue{};
+        Tools::DomainResolver domainResolver{Tools::makeSystemDomainResolver()};
         // =============== 虚拟VPN网卡读取 ===============
         mutable std::atomic<uint32_t> tunFd{0};
         std::thread _loopTunFdTask{};
@@ -161,18 +172,40 @@ namespace WireGuard {
         int swapSocket();
 
         /**
-         * 运行时更新指定Peer的端点（域名端点网络切换重解析后热切换）
+         * 运行时更新指定Peer的端点
          *
          * 仅更新Peer发送目标（Peer内部端点写有handshakeMutex_保护），已建立的会话
          * 与密钥全部保留，后续握手/心跳/数据包即发往新端点。socket不变：本端端口
          * 保持稳定，宿主更新后调用handshakePeer()主动握手即可让对端学到当前端点。
-         * 供宿主在系统VPN（TUN/路由）保持不变的前提下完成端点热切换，避免整体重建隧道。
+         *
+         * 域名端点不再由宿主解析后经此接口下发：核心自己按域名维护端点，宿主改用
+         * resolvePeerEndpoint() 发提醒即可。本接口保留给固定 IP 端点的场景。
          *
          * @param publicKey Peer公钥（设备Peer表的索引键）
          * @param endpoint 新端点
          * @return 是否找到对应Peer并完成更新
          */
         bool updatePeerEndpoint(const PublicKey &publicKey, const Endpoint &endpoint);
+
+        /**
+         * 提醒核心重新解析指定Peer的域名（宿主在网络切换等场景调用）
+         *
+         * 域名端点由核心自己维护：宿主不解析域名、不下发 IP，只发提醒。解析在独立
+         * 线程进行，完成后地址变了则更新端点，并强制握手让对端学到当前端点（地址
+         * 没变也握手）。固定 IP 端点的 Peer 无域名可解析，返回 false，宿主改用
+         * handshakePeer()。
+         *
+         * @param publicKey Peer公钥
+         * @return 是否已受理（Peer 存在且配置了域名）
+         */
+        bool resolvePeerEndpoint(const PublicKey &publicKey);
+
+        /**
+         * 注入域名解析器（须在 start 之前调用；测试用，生产环境用默认的系统解析器）
+         *
+         * @param resolver 解析器
+         */
+        void setDomainResolver(const Tools::DomainResolver &resolver) { domainResolver = resolver; }
 
         /**
          * 立即向指定Peer强制发起握手（端点热切换/网络切换/冻结恢复后主动验证连通）
@@ -237,6 +270,46 @@ namespace WireGuard {
          * 由心跳线程每轮对每个Peer调用
          */
         void checkPeerStale(const std::shared_ptr<Peer> &peer);
+
+        // ===== 域名端点重解析（核心自愈，见 tools/peer_domain.h） =====
+
+        /**
+         * 域名重解析线程：等待请求，逐个执行解析（DNS 是阻塞调用，独立于收包与心跳线程）
+         */
+        void loopDomainResolveTask();
+
+        /**
+         * 执行一次域名重解析：地址变了更新端点；地址变了或要求强制时发起握手
+         *
+         * @param publicKey Peer公钥
+         * @param forceHandshake 地址没变也要握手（宿主提醒：让对端学到新网络的源地址）
+         * @return 是否找到域名端点的 Peer 且地址发生了变化
+         */
+        bool resolvePeerDomain(const PublicKey &publicKey, bool forceHandshake);
+
+        /**
+         * 心跳线程每轮对每个 Peer 调用：按触发策略把需要重解析的域名端点转交解析线程
+         *
+         * 两类触发：握手连续失联（见 DomainResolvePolicy）、握手包来源与端点不一致
+         * （收包线程只置标记，由这里判定限频后转交）。
+         */
+        void scheduleDomainResolve(const std::shared_ptr<Peer> &peer);
+
+        /**
+         * 收到通过校验的握手包后处理对端来源地址
+         *
+         * 固定 IP 端点：采用来源地址（WireGuard 漫游，对端 NAT 映射变化/网络切换时跟过去）。
+         * 域名端点：来源与端点一致则无事可做；不一致则不采用——以域名解析结果为准，
+         * 请求重新解析（如路由器 NAT 回流应答的来源是内网地址，见 tools/peer_domain.h）。
+         * 只做内存操作，可在持有索引锁时调用。
+         *
+         * @param peer 握手包所属的 Peer
+         * @param source 握手包的来源地址
+         */
+        void adoptHandshakeSource(const std::shared_ptr<Peer> &peer, const Endpoint &source);
+
+        /** 把一次重解析请求排入队列并唤醒解析线程（同一 Peer 只排一次，强制握手标记取或） */
+        void enqueueDomainResolve(const PublicKey &publicKey, bool forceHandshake);
 
         /**
          * 循环接收数据

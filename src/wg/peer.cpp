@@ -291,4 +291,34 @@ namespace WireGuard {
         std::lock_guard<std::mutex> guard(handshakeMutex_);
         noiseSend.decryptCookie(msg);
     }
+
+    // ===== 域名端点重解析（核心自愈，见 tools/peer_domain.h） =====
+
+    void Peer::noteHandshakeInitiationSent() {
+        std::lock_guard<std::mutex> lock(domainMutex_);
+        domainResolvePolicy_.noteHandshakeSent();
+    }
+
+    void Peer::noteHandshakeSucceeded() {
+        std::lock_guard<std::mutex> lock(domainMutex_);
+        domainResolvePolicy_.noteHandshakeOk();
+    }
+
+    bool Peer::shouldResolveDomainForStaleHandshake() const {
+        std::lock_guard<std::mutex> lock(domainMutex_);
+        return domainResolvePolicy_.shouldResolveForStaleHandshake(Clock::now());
+    }
+
+    bool Peer::takeDomainResolveRequest() {
+        if (!domainResolveRequested_.exchange(false, std::memory_order_acq_rel)) {
+            return false;
+        }
+        std::lock_guard<std::mutex> lock(domainMutex_);
+        return domainResolvePolicy_.shouldResolveForEndpointMismatch(Clock::now());
+    }
+
+    void Peer::noteDomainResolveIssued() {
+        std::lock_guard<std::mutex> lock(domainMutex_);
+        domainResolvePolicy_.noteResolveIssued(Clock::now());
+    }
 }; // namespace WireGuard

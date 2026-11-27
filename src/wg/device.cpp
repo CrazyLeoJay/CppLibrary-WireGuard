@@ -85,6 +85,8 @@ namespace WireGuard {
         _loopSocketTask = std::thread(&Device::loopReceiveForSocket, this);
         // 轮询读取本地 VPN 虚拟网卡数据包
         _loopTunFdTask = std::thread(&Device::loopReceiveForTun, this);
+        // 域名端点重解析线程：DNS 是阻塞调用，独立于以上三个线程
+        _loopDomainResolveTask = std::thread(&Device::loopDomainResolveTask, this);
         // 线程创建异常不在此捕获：向上抛出，由NAPI胶水层捕获转ArkTS走正常异常流程
         LOG_INFO("device start end");
     }
@@ -107,6 +109,13 @@ namespace WireGuard {
         pipWaitForHeartbeatTask.notify(); // 通知心跳任务停止阻塞
         socket.close(); // 关闭 socket
 
+        // 丢弃待处理的域名重解析请求并唤醒解析线程（在途的 DNS 查询返回后才会退出）
+        {
+            std::lock_guard<std::mutex> lockDomain(_domainResolveMutex);
+            _domainResolveQueue.clear();
+        }
+        _domainResolveCv.notify_all();
+
         // 等待网卡读取线程结束
         if (_loopTunFdTask.joinable()) {
             _loopTunFdTask.join();
@@ -128,6 +137,11 @@ namespace WireGuard {
             _loopSocketHeartbeatTask.join();
         }
         LOG_INFO("hearthbeat read task stoped");
+        // 等待域名重解析线程结束
+        if (_loopDomainResolveTask.joinable()) {
+            _loopDomainResolveTask.join();
+        }
+        LOG_INFO("domain resolve task stoped");
         // 清理网卡配置
         this->tunFd.store(0, std::memory_order_release);
         LOG_INFO("配置和运行标记清除");
@@ -165,6 +179,28 @@ namespace WireGuard {
         // Peer内部handshakeMutex_保护端点写；会话与密钥不动，后续发送即走新端点
         peer->updateEndpoint(endpoint);
         LOG_INFO("updatePeerEndpoint Peer端点已热更新 port=%{public}d", endpoint.port);
+        return true;
+    }
+
+    bool Device::resolvePeerEndpoint(const PublicKey &publicKey) {
+        std::shared_ptr<Peer> peer;
+        {
+            std::lock_guard<std::mutex> lock(_peerMutex);
+            const auto it = _peers.find(publicKey);
+            if (it == _peers.end() || !it->second) {
+                LOG_INFO("resolvePeerEndpoint 未找到对应Peer");
+                return false;
+            }
+            peer = it->second;
+        }
+        if (!peer->hasDomain()) {
+            LOG_INFO("resolvePeerEndpoint Peer(%{public}zu) 未配置域名，无可解析", peer->getIndex());
+            return false;
+        }
+        // 宿主提醒不受限频限制（网络切换后需要立即重解析）；仍记下解析时刻，
+        // 失联触发的限频由此重新计时
+        peer->noteDomainResolveIssued();
+        enqueueDomainResolve(publicKey, true);
         return true;
     }
 
@@ -263,6 +299,9 @@ namespace WireGuard {
                 // 重新握手（不换socket、不拆VPN，端口保持稳定）。
                 // 放在循环最前：握手从未成功的场景（isCanSendData()==false分支）也要覆盖
                 checkPeerStale(peer);
+
+                // 域名端点自愈：握手连续失联 / 握手包来源与端点不一致 → 重解析（见 tools/peer_domain.h）
+                scheduleDomainResolve(peer);
 
                 if (!peer->isCanSendData()) {
                             // 如果还没准备好，但触发了心跳，那就发送握手，而不是心跳包
@@ -691,7 +730,6 @@ namespace WireGuard {
         const auto currentPeer = _peers[pk];
         currentPeer->addRxBytes(len);
         currentPeer->setIAmInitiator(false);
-        currentPeer->updateEndpoint(endpoint);
         printStreamLog(currentPeer, MessageType::HANDSHAKE_INITIATION, StreamLog::RECEIVE, len);
 
         try {
@@ -704,6 +742,12 @@ namespace WireGuard {
                 );
             });
             return;
+        }
+        // 握手校验通过之后才处理来源地址（原先在校验之前：未认证/重放的握手包也能改写端点）。
+        // 应答固定回到握手包的来源（下面的 endpoint），与此处的端点裁决无关
+        adoptHandshakeSource(currentPeer, endpoint);
+        if (currentPeer->hasDomain()) {
+            currentPeer->noteHandshakeSucceeded();
         }
 
         // 记录客户端索引（需要转换为本地字节序）
@@ -763,8 +807,6 @@ namespace WireGuard {
         currentPeer->addRxBytes(len);
         // 发送数据流日志
         printStreamLog(currentPeer, MessageType::HANDSHAKE_RESPONSE, StreamLog::RECEIVE, len);
-        // 更新端点 (PS:其实我觉得没啥更新必要，按道理，返回的ip地址和端口，应该和请求的一致)
-        currentPeer->updateEndpoint(endpoint);
 
         try {
             CookieChecker::verifyMac1(*msg, content_key_.local_public_key);
@@ -779,6 +821,12 @@ namespace WireGuard {
         } catch (const std::exception &e) {
             LOG_WARN("握手异常： %{public}s", e.what());
             return;
+        }
+
+        // 握手校验通过之后才处理来源地址（原先在校验之前：未认证的包也能改写端点）
+        adoptHandshakeSource(currentPeer, endpoint);
+        if (currentPeer->hasDomain()) {
+            currentPeer->noteHandshakeSucceeded();
         }
 
         // 开始会话
@@ -1015,6 +1063,10 @@ namespace WireGuard {
         peer->setIAmInitiator(true);
         peer->markHandshakeSent();
         peer->addTxBytes(sizeof(msg));
+        if (peer->hasDomain()) {
+            // 域名端点：统计"握手请求已发出却没有成功握手"的次数（见 tools/peer_domain.h）
+            peer->noteHandshakeInitiationSent();
+        }
         LOG_INFO("握手请求发送成功，result=%{public}zd", result);
         LOG_INFO(
             "socket fd=%{public}d, isRunning=%{public}s, isSocketRunning=%{public}s", socket.fd(),
@@ -1232,6 +1284,125 @@ namespace WireGuard {
             _consecutiveSendFailures.store(0, std::memory_order_release);
             reportSocketEvent(std::string("Socket连续发送失败: ") + e.what());
         }
+    }
+
+    // ===== 域名端点重解析（核心自愈，见 tools/peer_domain.h） =====
+
+    void Device::adoptHandshakeSource(const std::shared_ptr<Peer> &peer, const Endpoint &source) {
+        if (!peer->hasDomain()) {
+            // 固定 IP 端点：WireGuard 漫游——对端换了来源地址（NAT 映射变化/网络切换）就跟过去
+            peer->updateEndpoint(source);
+            return;
+        }
+        if (peer->getEndpoint() == source) {
+            return;
+        }
+        // 域名端点：来源与端点不一致（如路由器 NAT 回流应答的来源是内网地址）——不采用，
+        // 以域名解析结果为准，请求重新解析（限频判定见 DomainResolvePolicy）
+        const Endpoint current = peer->getEndpoint();
+        LOG_INFO(
+            "Peer %{public}zu 握手包来源 %{public}s 与域名端点 %{public}s 不一致：不采用，请求重新解析域名 %{public}s",
+            peer->getIndex(), source.toIpStr().c_str(), current.toIpStr().c_str(), peer->getDomain().c_str());
+        peer->requestDomainResolve();
+    }
+
+    void Device::scheduleDomainResolve(const std::shared_ptr<Peer> &peer) {
+        if (!peer->hasDomain()) {
+            return;
+        }
+        const bool byMismatch = peer->takeDomainResolveRequest();
+        const bool byStaleHandshake = peer->shouldResolveDomainForStaleHandshake();
+        if (!byMismatch && !byStaleHandshake) {
+            return;
+        }
+        peer->noteDomainResolveIssued();
+        LOG_WARN("Peer %{public}zu 重新解析域名端点 %{public}s（%{public}s）", peer->getIndex(),
+                 peer->getDomain().c_str(), byStaleHandshake ? "握手连续失联" : "握手包来源与端点不一致");
+        enqueueDomainResolve(peer->getPublicKey(), false);
+    }
+
+    void Device::enqueueDomainResolve(const PublicKey &publicKey, const bool forceHandshake) {
+        {
+            std::lock_guard<std::mutex> lock(_domainResolveMutex);
+            const auto it = std::find_if(
+                _domainResolveQueue.begin(), _domainResolveQueue.end(),
+                [&publicKey](const Tools::DomainResolveRequest &request) { return request.key == publicKey; });
+            if (it != _domainResolveQueue.end()) {
+                it->forceHandshake = it->forceHandshake || forceHandshake;
+            } else {
+                Tools::DomainResolveRequest request{};
+                request.key = publicKey;
+                request.forceHandshake = forceHandshake;
+                _domainResolveQueue.push_back(request);
+            }
+        }
+        _domainResolveCv.notify_all();
+    }
+
+    void Device::loopDomainResolveTask() {
+        // 【线程不可逃逸】函数级 catch(...) 兜底：异常时记日志后线程退出，
+        // 域名端点退回不自愈的状态（握手仍由心跳线程维持），不影响隧道收发
+        try {
+            LOG_INFO("开启域名重解析任务");
+            while (isRunning.load(std::memory_order_acquire)) {
+                Tools::DomainResolveRequest request{};
+                {
+                    std::unique_lock<std::mutex> lock(_domainResolveMutex);
+                    _domainResolveCv.wait(lock, [this] {
+                        return !isRunning.load(std::memory_order_acquire) || !_domainResolveQueue.empty();
+                    });
+                    if (!isRunning.load(std::memory_order_acquire)) {
+                        break;
+                    }
+                    request = _domainResolveQueue.front();
+                    _domainResolveQueue.erase(_domainResolveQueue.begin());
+                }
+                resolvePeerDomain(request.key, request.forceHandshake);
+            }
+            LOG_INFO("域名重解析任务结束");
+        } catch (const std::exception &e) {
+            LOG_ERROR("域名重解析任务异常退出：%{public}s", e.what());
+        } catch (...) {
+            LOG_ERROR("域名重解析任务未知异常退出");
+        }
+    }
+
+    bool Device::resolvePeerDomain(const PublicKey &publicKey, const bool forceHandshake) {
+        std::shared_ptr<Peer> peer;
+        {
+            std::lock_guard<std::mutex> lock(_peerMutex);
+            const auto it = _peers.find(publicKey);
+            if (it == _peers.end() || !it->second) {
+                return false;
+            }
+            peer = it->second;
+        }
+        if (!peer->hasDomain()) {
+            return false;
+        }
+        const Endpoint current = peer->getEndpoint();
+        bool changed = false;
+        try {
+            const IPAddress address =
+                Tools::resolvePeerDomain(peer->getDomain(), peer->getDnsPrefer(), peer->getDnsScope(), domainResolver);
+            // 重解析只换地址，端口沿用当前端点
+            const Endpoint next{address, current.port};
+            changed = !(next == current);
+            LOG_INFO("Peer %{public}zu 域名 %{public}s 解析为 %{public}s（当前端点 %{public}s）", peer->getIndex(),
+                     peer->getDomain().c_str(), next.toIpStr().c_str(), current.toIpStr().c_str());
+            if (changed) {
+                peer->updateEndpoint(next);
+            }
+        } catch (const std::exception &e) {
+            LOG_WARN("Peer %{public}zu 域名 %{public}s 解析失败：%{public}s", peer->getIndex(),
+                     peer->getDomain().c_str(), e.what());
+            return false;
+        }
+        if (changed || forceHandshake) {
+            // 地址变了：立即握手验证新端点；宿主提醒：地址没变也握手，让对端学到新网络的源地址
+            handshakePeer(publicKey);
+        }
+        return changed;
     }
 
     void Device::checkPeerStale(const std::shared_ptr<Peer> &peer) {

@@ -28,6 +28,7 @@
 #include "crypto/nonce.h"
 #include "keypair.h"
 #include "entity.h"
+#include "tools/peer_domain.h"
 #include <condition_variable>
 #include <queue>
 #include <stdint.h>
@@ -97,6 +98,12 @@ namespace WireGuard {
 
         // ========== 数据包队列 ==========
         std::queue<std::vector<uint8_t> > stagedPackets_; // 等待握手完成后发送的数据包队列
+
+        // ========== 域名端点重解析（核心自愈，见 tools/peer_domain.h） ==========
+        mutable std::mutex domainMutex_;
+        Tools::DomainResolvePolicy domainResolvePolicy_{};
+        /** 待处理的重解析请求：收包线程发现握手包来源与端点不一致时置位，心跳线程消费 */
+        std::atomic<bool> domainResolveRequested_{false};
 
     public:
         /**
@@ -388,6 +395,35 @@ namespace WireGuard {
          * @return 最近一次外发活动（数据/握手/Keepalive发出）的时间
          */
         TimePoint lastOutboundActivity() const;
+
+        // ===== 域名端点重解析（核心自愈，见 tools/peer_domain.h） =====
+
+        /** 对端端点由域名解析得到：核心按域名维护端点 */
+        bool hasDomain() const { return !config.domain.empty(); }
+
+        const std::string &getDomain() const { return config.domain; }
+
+        DnsPrefer getDnsPrefer() const { return config.dnsPrefer; }
+
+        DnsScope getDnsScope() const { return config.dnsScope; }
+
+        /** 握手请求已成功发出：计入失配统计 */
+        void noteHandshakeInitiationSent();
+
+        /** 收到通过校验的握手包：失配清零、重解析退避复位 */
+        void noteHandshakeSucceeded();
+
+        /** 握手请求连续失配达到阈值且已过重解析间隔 */
+        bool shouldResolveDomainForStaleHandshake() const;
+
+        /** 取走待处理的重解析请求：没有请求或仍在限频期内返回 false */
+        bool takeDomainResolveRequest();
+
+        /** 重解析已发起：记录时刻并退避 */
+        void noteDomainResolveIssued();
+
+        /** 请求重解析域名端点（任一线程可调，只置标记，不做任何阻塞操作） */
+        void requestDomainResolve() { domainResolveRequested_.store(true, std::memory_order_release); }
     };
 
 
