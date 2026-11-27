@@ -54,7 +54,9 @@ namespace WireGuard {
     protected:
         const size_t index;
         const ContentKey &content_key;
-        const PeerConfig &config;
+        // 按值持有：Device 不保存 DeviceRegisterConfig.peers，引用会在调用方的配置对象
+        // 销毁后悬空（public_key、keepaliveInterval、pre_shared_key 等一直在被读取）
+        const PeerConfig config;
 
         bool initialized = false;
         mutable std::mutex handshakeMutex_;
