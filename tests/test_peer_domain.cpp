@@ -88,8 +88,9 @@ namespace {
         IPAddress ipv4;
         IPAddress ipv6 = ipV6();
         IPAddress directAnswer;
-        bool ipv4Throws = false;
-        bool ipv6Throws = false;
+        // 行为用例会在设备运行期间改动这两项（解析线程读取），故用原子量
+        std::atomic<bool> ipv4Throws{false};
+        std::atomic<bool> ipv6Throws{false};
         bool directThrows = false;
         /** 查询这些服务器时抛异常（模拟该公网 DNS 超时） */
         std::vector<std::string> directFailingServers;
@@ -736,6 +737,26 @@ namespace {
         ASSERT_TRUE(waitUntil([&] { return pair.client.initSent.load() > initiationsBefore; }, 8000));
         ASSERT_TRUE(waitUntil([&] { return pair.client.respRecv.load() > responsesBefore; }, 5000));
         EXPECT_EQ(fake.systemCalls.load(), 1);
+    }
+
+    TEST_F(PeerDomainBehaviorTest, HostNudgeStillHandshakesWhenResolveFails) {
+        // 网络切换的瞬间 DNS 可能还不通：解析失败时端点保持不变，提醒照样对当前端点握手
+        pair.genKeys();
+        pair.init(Pair::clientPeer(pair.pkS, 0, "peer.test"), Pair::passivePeer(pair.pkC));
+        pair.client.device->setDomainResolver(fake.make());
+        ASSERT_TRUE(pair.client.device->updatePeerEndpoint(pair.pkS, Endpoint{ip("127.0.0.1"), pair.serverPort()}));
+        pair.run();
+        ASSERT_TRUE(waitUntil([&] { return pair.client.respRecv.load() > 0; }, 10000));
+
+        // 各路解析全部失败（默认偏好 IPv4，失败后回退 IPv6：两路都抛异常）
+        fake.ipv4Throws = true;
+        fake.ipv6Throws = true;
+        const int initiationsBefore = pair.client.initSent.load();
+        const int responsesBefore = pair.client.respRecv.load();
+        ASSERT_TRUE(pair.client.device->resolvePeerEndpoint(pair.pkS));
+        ASSERT_TRUE(waitUntil([&] { return pair.client.initSent.load() > initiationsBefore; }, 8000));
+        ASSERT_TRUE(waitUntil([&] { return pair.client.respRecv.load() > responsesBefore; }, 5000));
+        EXPECT_EQ(fake.systemCalls.load(), 2); // IPv4、IPv6 各试一次
     }
 
     TEST_F(PeerDomainBehaviorTest, NudgeIsRejectedForIpPeerAndUnknownPeer) {

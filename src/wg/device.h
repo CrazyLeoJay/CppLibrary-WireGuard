@@ -192,8 +192,8 @@ namespace WireGuard {
          *
          * 域名端点由核心自己维护：宿主不解析域名、不下发 IP，只发提醒。解析在独立
          * 线程进行，完成后地址变了则更新端点，并强制握手让对端学到当前端点（地址
-         * 没变也握手）。固定 IP 端点的 Peer 无域名可解析，返回 false，宿主改用
-         * handshakePeer()。
+         * 没变、甚至解析失败时也握手，端点保持不变）。固定 IP 端点的 Peer 无域名
+         * 可解析，返回 false，宿主改用 handshakePeer()。
          *
          * @param publicKey Peer公钥
          * @return 是否已受理（Peer 存在且配置了域名）
@@ -282,7 +282,8 @@ namespace WireGuard {
          * 执行一次域名重解析：地址变了更新端点；地址变了或要求强制时发起握手
          *
          * @param publicKey Peer公钥
-         * @param forceHandshake 地址没变也要握手（宿主提醒：让对端学到新网络的源地址）
+         * @param forceHandshake 地址没变也要握手（宿主提醒：让对端学到新网络的源地址）；
+         *                        解析失败时端点不变，同样握手
          * @return 是否找到域名端点的 Peer 且地址发生了变化
          */
         bool resolvePeerDomain(const PublicKey &publicKey, bool forceHandshake);
