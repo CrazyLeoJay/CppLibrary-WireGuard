@@ -16,7 +16,16 @@
 import { AbilityConstant, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import { BusinessError } from '@kit.BasicServicesKit';
-import { LLog, SubEventCancel, VpnConfigAction, WGEventThrow, WireGuard, WGSettingsPrefs, vpnKeepAliveManager } from 'wg_tunnel';
+import {
+  LLog,
+  SubEventCancel,
+  VpnConfigAction,
+  WGEventThrow,
+  WireGuard,
+  WGSettingsPrefs,
+  netProbeService,
+  vpnKeepAliveManager,
+} from 'wg_tunnel';
 import {
   dispatchAppBackground,
   dispatchAppCreate,
@@ -67,6 +76,9 @@ export default class EntryAbility extends UIAbility {
     // backgroundTaskManager要求UIAbilityContext，因此在EntryAbility中传入context并attach
     vpnKeepAliveManager.attach(this.context);
 
+    // 连通性探针（独立服务，不依附VPN进程）：按持久化的开关恢复，上次是开的则自动启动
+    netProbeService.restore();
+
     // 定制功能装配（付费隔离点）：悬浮球/卡片同步等经 wg_ui 通用注册表分发，
     // 渠道开关：free target 资源覆盖 paid_features_enabled=false（免费包付费功能全停）
     try {
@@ -85,6 +97,8 @@ export default class EntryAbility extends UIAbility {
     LLog.info(TAG, 'Ability onDestroy');
     // 解除VPN保活管理器（内部取消VPN事件订阅并停止长时任务/健康守护）
     vpnKeepAliveManager.detach();
+    // 停掉连通性探针的监听（不动持久化的开关）
+    netProbeService.stop();
     this.unsubscribeVpnConfigQuery();
     this.unsubscribeVpnThrow();
   }

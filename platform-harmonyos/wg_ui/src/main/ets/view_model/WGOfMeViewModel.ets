@@ -16,7 +16,18 @@
 import { bundleManager, common } from '@kit.AbilityKit';
 import { UIContext } from '@ohos.arkui.UIContext';
 import pasteboard from '@ohos.pasteboard';
-import { LLog, networkResidueState, vpnKeepAliveManager, WireGuard, WGSettingsPrefs, AppFilterMode, VpnEventTag, SubEventCancel } from 'wg_tunnel';
+import {
+  LLog,
+  networkResidueState,
+  vpnKeepAliveManager,
+  WireGuard,
+  WGSettingsPrefs,
+  AppFilterMode,
+  VpnEventTag,
+  SubEventCancel,
+  netProbeState,
+  netProbeService,
+} from 'wg_tunnel';
 import fs from '@ohos.file.fs';
 import { zlib } from '@kit.BasicServicesKit';
 import { fileUri, picker } from '@kit.CoreFileKit';
@@ -121,6 +132,14 @@ export default class WGSettingViewModel {
       : AppFilterMode.EXCLUDED;
     WGSettingsPrefs.setDefaultFilterMode(this.defaultFilterMode);
     LLog.info(TAG, `默认过滤模式切换为: ${this.defaultFilterMode === AppFilterMode.INCLUDED ? '白名单' : '黑名单'}`);
+  }
+
+  /**
+   * 切换连通性探针开关（持久化并立即启停；运行状态由netProbeState带回界面）
+   */
+  toggleNetProbe(): void {
+    netProbeService.setEnabled(!netProbeState.enabled);
+    LLog.info(TAG, `连通性探针: ${netProbeState.enabled}`);
   }
 
   clickToWireGuardWebSite(context: UIContext) {

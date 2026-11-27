@@ -27,6 +27,7 @@ export interface SettingsKeys {
   developerMode: boolean;
   defaultFilterMode: number; // AppFilterMode 值：0=NONE, 1=EXCLUDED(黑名单), 2=INCLUDED(白名单)
   customFeaturesEnabled: boolean; // 付费（定制）功能启用开关，仅debug构建可关（模拟免费版）
+  netProbeEnabled: boolean; // 连通性探针开关（设置页手动开关，所有构建可见，默认关闭）
 }
 
 const KEYS: Record<string, preferences.ValueType> = {
@@ -34,6 +35,7 @@ const KEYS: Record<string, preferences.ValueType> = {
   'developer_mode': BuildProfile.DEBUG as preferences.ValueType,
   'default_filter_mode': 1 as preferences.ValueType, // 默认黑名单
   'custom_features_enabled': true as preferences.ValueType, // 默认启用
+  'net_probe_enabled': false as preferences.ValueType, // 默认关闭
   'review_connect_streak': 0 as preferences.ValueType, // 评论引导：连接成功累计（3次一展示）
   'review_last_show_day': '' as preferences.ValueType, // 评论引导：上次展示日（每天最多一次）
 };
@@ -45,10 +47,17 @@ const KEYS: Record<string, preferences.ValueType> = {
  * - developerMode: 开发者模式开关
  * - defaultFilterMode: 默认过滤模式（黑名单/白名单）
  * - customFeaturesEnabled: 付费（定制）功能启用开关（debug调试设置用）
+ * - netProbeEnabled: 连通性探针开关
  */
 class WGSettingsPrefsImpl {
   private prefs: preferences.Preferences | undefined = undefined;
   private initialized: boolean = false;
+  // readyResolve 必须先于 ready 声明：ready 的初始化器会同步给它赋值
+  private readyResolve?: () => void = undefined;
+  /** 首次初始化结束（成功或失败）后 resolve，供需要读偏好但早于就绪的调用方等待 */
+  private readonly ready: Promise<void> = new Promise<void>((resolve: () => void) => {
+    this.readyResolve = resolve;
+  });
 
   /**
    * 初始化（在 Ability onCreate 中调用）
@@ -63,7 +72,20 @@ class WGSettingsPrefsImpl {
       LLog.info(TAG, 'WGSettingsPrefs initialized');
     } catch (e) {
       LLog.error(TAG, { error: e, message: 'Failed to init WGSettingsPrefs' });
+    } finally {
+      // 失败也结束等待：偏好不可用时各开关回落默认值，不让调用方一直挂着
+      this.readyResolve?.();
     }
+  }
+
+  /**
+   * 等待偏好就绪（已初始化时立即 resolve）
+   *
+   * init 是异步的：onCreate 里 init 之后同步读到的还是默认值。需要在启动阶段
+   * 读取持久化开关的调用方（如连通性探针下发开关）先经此等待。
+   */
+  whenReady(): Promise<void> {
+    return this.initialized ? Promise.resolve() : this.ready;
   }
 
   /**
@@ -108,6 +130,28 @@ class WGSettingsPrefsImpl {
     this.prefs.putSync('custom_features_enabled', value);
     this.prefs.flushSync();
     LLog.info(TAG, `customFeaturesEnabled set to ${value}`);
+  }
+
+  /**
+   * 获取连通性探针开关（默认关闭）
+   */
+  getNetProbeEnabled(): boolean {
+    if (!this.prefs) {
+      return false;
+    }
+    return this.prefs.getSync('net_probe_enabled', false) as boolean;
+  }
+
+  /**
+   * 设置连通性探针开关
+   */
+  setNetProbeEnabled(value: boolean): void {
+    if (!this.prefs) {
+      return;
+    }
+    this.prefs.putSync('net_probe_enabled', value);
+    this.prefs.flushSync();
+    LLog.info(TAG, `netProbeEnabled set to ${value}`);
   }
 
   /**

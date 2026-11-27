@@ -66,6 +66,9 @@ export { VpnEventTag } from './src/main/ets/model/entity/VPNEventStatusParams';
 
 export { VpnConfigAction, VpnConfigRequestParams } from './src/main/ets/model/entity/VpnConfigAction';
 
+// 连通性探针（设置页开关；独立服务，运行在应用主进程，不依附 VPN 进程）
+export { netProbeState, netProbeService } from './src/main/ets/probe/NetProbeService';
+
 // VPN保活机制（长时任务 + 通知 + 后台隧道健康守护），供UIAbility复用
 export * from './src/main/ets/keepalive/VpnKeepAliveManager';
 

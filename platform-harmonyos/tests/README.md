@@ -109,6 +109,79 @@ chmod +x "$(git rev-parse --git-common-dir)/hooks/pre-commit"
 ## ohosTest（设备侧测试）
 
 `wg_tunnel/src/ohosTest` 与 `entry/src/ohosTest` 为设备/模拟器上的 Instrument Test
-目录（需连接设备，`hvigorw onDeviceUnitTest` 或 DevEco Studio 运行）。本调度器的
-纯逻辑语义由 LocalUnit 覆盖；涉及系统能力（backgroundTaskManager 回收、通知锚点等）
-的平台行为验证仍走真机回归清单。
+目录（需连接设备，`hvigorw onDeviceTest -p module=wg_tunnel -p coverage=false
+-p scope=<套件>#<用例>` 或 DevEco Studio 运行）。本调度器的纯逻辑语义由 LocalUnit
+覆盖；涉及系统能力（backgroundTaskManager 回收、通知锚点等）的平台行为验证仍走
+真机回归清单。
+
+## NetProbe：连通性探针（HTTP + UDP）
+
+验证「能否经 WireGuard 隧道主动访问手机上**应用进程**里的服务」。
+
+背景：HarmonyOS 按 socket 属主 uid 决定回包是否进三方 VPN 的虚拟网卡——应用 uid 的
+socket 回包走隧道；内核生成的回包、`hdc shell` 与系统进程的回包走物理网络。所以
+被访问的服务必须跑在应用进程里才有意义；而手机与 WireGuard 服务端在同一个局域网时，
+不走隧道的回包也会被路由器"顺手"还原，造成"连得上"的假象。
+
+探针是应用的正式功能，**所有构建可见、默认关闭**：在应用「设置 → 连通性探针」里打开开关。
+它是应用主进程里的一个**独立服务，不依附 VPN 进程**，VPN 没连接也能单独打开。
+开关状态持久化，重启应用后自动恢复。
+
+**后台限制**：主进程退到后台可能被系统冻结，冻结期间不响应（设置页状态行仍显示运行中）。
+VPN 运行期间有长时任务保活，一般不会被冻结。
+
+| 文件 | 说明 |
+|---|---|
+| `wg_tunnel/src/main/ets/probe/NetProbeServer.ets` | 服务实现：HTTP（TCP 18080）与 UDP（18081）的监听与应答 |
+| `wg_tunnel/src/main/ets/probe/NetProbeService.ets` | 独立服务：持有开关与运行状态，按持久化的开关启停（`EntryAbility` 里恢复/停止） |
+| `wg_tunnel/src/ohosTest/ets/test/NetProbe.test.ets` | `loopback_selfcheck`：本机回环自检，证明两个接口能收能发 |
+| `tests/netprobe-client.mjs` | PC 端客户端，访问两个接口并判读是否经隧道，零依赖（Node ≥ 18） |
+
+**接口**（手机端，端口可在脚本参数里改）：
+
+| 协议 | 端口 | 接口 | 应答 |
+|---|---|---|---|
+| TCP | 18080 | 任意 HTTP 请求（浏览器直接打开 `http://<隧道地址>:18080/` 也行） | `200` JSON：请求行 `method`/`path`、手机看到的对端地址 `peer` |
+| UDP | 18081 | 任意数据报 | JSON：载荷文本 `echo`、对端地址 `peer` |
+
+非 HTTP 的纯 TCP 客户端也能测：连上后发任意一行文本，同样回一段 HTTP 应答。
+
+**运行**：
+
+1. 在应用「设置 → 连通性探针」打开开关，确认状态行显示「运行中：TCP 18080 / UDP 18081」。
+2. PC 端访问（工作目录任意，参数是手机的隧道地址）：
+
+```bash
+node platform-harmonyos/tests/netprobe-client.mjs 10.3.4.5              # 访问一轮
+node platform-harmonyos/tests/netprobe-client.mjs 10.3.4.5 --count 3    # 重复 3 轮
+```
+
+3. 用完回到设置里关闭开关。
+
+**结果怎么读**：看客户端输出里的「请求来源」一行。
+
+- 「经过了中转/伪装（走 WireGuard 隧道）」：手机看到的对端是服务端的隧道地址
+  （如 `10.3.4.1`），与 PC 出口地址不同——请求确实穿过了隧道。
+- 「直达，未经隧道」：手机看到的对端就是 PC 自己的地址。
+
+要得到可靠结论，**关掉手机 WiFi 用蜂窝网络再跑一次**：同一局域网下的结果不可信。
+
+**排障**：连不上时先看服务有没有真的在监听（端口 18080 的十六进制是 `46A0`，18081 是 `46A1`）：
+
+```bash
+hdc shell "grep -i -E ':46A[01]' /proc/net/tcp /proc/net/udp"     # 有监听行 = 服务在
+hdc shell hilog -x | grep -a "app:NetProbe"                        # 每个请求的收发日志
+```
+
+有监听、能握手但不应答时，日志里会有 `TCP 应答失败` / `UDP 应答失败` 及错误码。
+手机锁屏时测试界面起不来（hvigor 报 `00507003` 解锁屏幕失败），跑 ohosTest 需先解锁。
+
+**踩坑记录（2026-11-27 真机）**：
+
+- `UDPSendOptions` 只有 `data` 和 `address`（`NetAddress`）两个有效字段，**端口必须写在
+  `address` 对象里**。写成外层 `port` 再用 `as socket.UDPSendOptions` 强转，编译能过，
+  运行时报 `2301022 Invalid argument`。
+- 不要对 SDK 的参数对象用 `as` 强转——那会把形状错误挡在编译期之外。
+- 应答路径上不要调用 `getLocalAddress()` / `getRemoteAddress()`：对端地址从 `message`
+  事件自带的 `remoteInfo` 就能拿到。上一版应答前先查了这两个地址，表现为「握手成功、
+  永不应答、无任何报错日志」。

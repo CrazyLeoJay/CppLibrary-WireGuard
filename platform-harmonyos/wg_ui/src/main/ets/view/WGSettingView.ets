@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { LLog, AppFilterMode, networkResidueState } from 'wg_tunnel';
+import { LLog, AppFilterMode, networkResidueState, netProbeState } from 'wg_tunnel';
 import WGSettingViewModel from '../view_model/WGOfMeViewModel';
 import { ShareConfigPreviewSheet } from './ShareConfigView';
 import { cardMaterial, dialogMaterial, supportsImmersiveMaterial } from '../ui/WGImmersiveMaterial';
@@ -121,6 +121,17 @@ struct WGSettingView {
     return `当前网络=${s.netType}，VPN网络未挂载，无残留，网络正常`;
   }
 
+  /** 「连通性探针」状态行：开关 + 服务是否在监听 */
+  get netProbeStatusText(): string {
+    if (!netProbeState.enabled) {
+      return '已关闭';
+    }
+    if (netProbeState.running) {
+      return `运行中：TCP ${netProbeState.tcpPort} / UDP ${netProbeState.udpPort}`;
+    }
+    return netProbeState.error ? `启动失败：${netProbeState.error}` : '正在启动…';
+  }
+
   @Styles
   itemRowStyle(){
     .width('100%')
@@ -148,6 +159,9 @@ struct WGSettingView {
       }, (section: CustomSettingsSection) => section.id)
       // ===== 应用过滤配置 =====
       this.buildBaseSetting();
+
+      // ===== 连通性探针（所有构建可见，默认关闭） =====
+      this.buildNetProbe();
 
       // ===== 调试设置（仅 debug 构建显示）：付费功能开关+开发者模式 =====
       if (BuildProfile.DEBUG) {
@@ -395,6 +409,51 @@ struct WGSettingView {
       .onClick(() => {
         this.vm.toggleDefaultFilterMode();
       })
+    }
+    .settingCardStyle()
+  }
+
+  /**
+   * 连通性探针：在本机开一个 HTTP 接口和一个 UDP 端口，供对端经隧道主动访问，
+   * 验证「手机上应用里的服务能否被访问」。独立服务，不依附 VPN 进程。
+   */
+  @LocalBuilder
+  buildNetProbe() {
+    ListItem() {
+      Column({ space: '8vp' }) {
+        Text('连通性探针')
+          .defaultTagTitleStyle()
+
+        Row() {
+          Column({ space: '2vp' }) {
+            Text('启用探针服务')
+              .fontSize('16fp')
+            Text('在本机开启 HTTP 与 UDP 测试端口，供对端经隧道访问（应用被系统冻结时不响应）')
+              .fontSize('12fp')
+              .fontColor($r('sys.color.font_tertiary'))
+              .width('100%')
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+
+          Blank()
+          Toggle({ type: ToggleType.Switch, isOn: netProbeState.enabled })
+            .selectedColor($r('app.color.wg_theme_primary'))
+            // 点击统一由整行onClick处理（防双触发）
+            .hitTestBehavior(HitTestMode.None)
+        }
+        .width('100%')
+        .onClick(() => {
+          this.vm.toggleNetProbe();
+        })
+
+        Text(this.netProbeStatusText)
+          .fontSize('12fp')
+          .fontColor($r('sys.color.font_tertiary'))
+          .width('100%')
+      }
+      .alignItems(HorizontalAlign.Start)
+      .itemRowStyle()
     }
     .settingCardStyle()
   }
