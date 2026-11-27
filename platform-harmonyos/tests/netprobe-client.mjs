@@ -33,11 +33,11 @@
  *
  * 退出码：0 = HTTP 与 UDP 全部成功；1 = 任一失败；2 = 参数错误
  *
- * 结果怎么读：服务端会回报它在连接上看到的两个地址——
- *   local = 连接落到手机的哪个地址（传隧道地址时应为隧道地址）
+ * 结果怎么读：服务端会回报它在连接上看到的对端地址——
  *   peer  = 手机看到的请求来源。经 WireGuard 服务端 masquerade 时是服务端的隧道地址
  *           （如 10.3.4.1），与 PC 自己的出口地址不同，说明请求确实穿过了隧道；
  *           若等于 PC 的出口地址，说明是直达（例如直接连了手机的局域网地址）。
+ *           服务端没有返回对端地址时（显示「无法判读路径」），路径看另一个接口的结果。
  *
  * Created on 2026/11/26.
  * @author leojay`fu
@@ -101,7 +101,21 @@ class TimeoutError extends Error {
   }
 }
 
-/** TCP：连上后发送一段数据，收齐到连接对端关闭为止的全部应答 */
+/** 收齐一个 HTTP 应答（头 + Content-Length 指定的正文）即算完整，不必等对端关闭 */
+function isCompleteResponse(buffer) {
+  const split = buffer.indexOf('\r\n\r\n');
+  if (split < 0) {
+    return false;
+  }
+  const head = buffer.subarray(0, split).toString('latin1');
+  const match = /content-length:\s*(\d+)/i.exec(head);
+  if (!match) {
+    return false;
+  }
+  return buffer.length - (split + 4) >= Number(match[1]);
+}
+
+/** TCP：连上后发送一段数据，收齐 HTTP 应答或连接对端关闭为止 */
 function tcpExchange(host, port, payload, timeoutMs) {
   return new Promise((resolve, reject) => {
     const startedAt = performance.now();
@@ -128,6 +142,10 @@ function tcpExchange(host, port, payload, timeoutMs) {
     });
     socket.on('data', (chunk) => {
       chunks.push(chunk);
+      const all = Buffer.concat(chunks);
+      if (isCompleteResponse(all)) {
+        finish(null, { data: all, ms: performance.now() - startedAt, local: socket.localAddress });
+      }
     });
     socket.on('end', () => finish(null, { data: Buffer.concat(chunks), ms: performance.now() - startedAt, local: socket.localAddress }));
     socket.on('close', () => finish(new Error('TCP 连接被关闭但没有收到完整应答')));
@@ -237,16 +255,21 @@ function describe(result) {
   if (!result.ok || result.body == null) {
     return `失败: ${result.text ? result.text.slice(0, 120) : '无有效应答'}`;
   }
-  const local = result.body.local ?? {};
   const peer = result.body.peer ?? {};
-  const lines = [`服务端看到 local=${local.address}:${local.port} peer=${peer.address}:${peer.port}`];
+  const lines = [`服务端看到 peer=${peer.address}:${peer.port}`];
+  if (result.body.path) {
+    lines.push(`path: ${result.body.path}`);
+  }
   if (result.body.echo !== undefined) {
     lines.push(`echo: ${JSON.stringify(result.body.echo)}`);
   }
-  const viaTunnel = typeof peer.address === 'string' && typeof result.pcLocal === 'string' && peer.address !== result.pcLocal;
-  lines.push(viaTunnel
-    ? '请求来源与 PC 出口地址不同：经过了中转/伪装（走 WireGuard 隧道）'
-    : '请求来源就是 PC 自己的地址：直达，未经隧道');
+  if (typeof peer.address !== 'string' || peer.address === '') {
+    lines.push('服务端没有返回对端地址，无法判读路径');
+  } else if (peer.address !== result.pcLocal) {
+    lines.push('请求来源与 PC 出口地址不同：经过了中转/伪装（走 WireGuard 隧道）');
+  } else {
+    lines.push('请求来源就是 PC 自己的地址：直达，未经隧道');
+  }
   return lines.join('\n        ');
 }
 
