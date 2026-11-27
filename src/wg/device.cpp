@@ -1396,6 +1396,11 @@ namespace WireGuard {
         } catch (const std::exception &e) {
             LOG_WARN("Peer %{public}zu 域名 %{public}s 解析失败：%{public}s", peer->getIndex(),
                      peer->getDomain().c_str(), e.what());
+            // 解析失败时端点保持不变（多半仍可用）；宿主提醒要求握手就照样对当前端点握手，
+            // 让对端学到当前网络的源地址，不必等握手失联后的判死重握手
+            if (forceHandshake) {
+                handshakePeer(publicKey);
+            }
             return false;
         }
         if (changed || forceHandshake) {
