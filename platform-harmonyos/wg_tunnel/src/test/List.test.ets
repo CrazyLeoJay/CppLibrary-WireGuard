@@ -6,6 +6,7 @@ import routeSkipPolicyTest from './RouteSkipPolicy.test';
 import listenPortPolicyTest from './ListenPortPolicy.test';
 import wgConfRulesTest from './WGConfRules.test';
 import confCorpusTest from './ConfCorpus.test';
+import streamLogThrottleTest from './StreamLogThrottle.test';
 
 export default function testsuite() {
   singleFlightLoopTest();
@@ -16,4 +17,5 @@ export default function testsuite() {
   listenPortPolicyTest();
   wgConfRulesTest();
   confCorpusTest();
+  streamLogThrottleTest();
 }

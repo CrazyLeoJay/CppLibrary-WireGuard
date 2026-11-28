@@ -45,6 +45,7 @@ import {
   buildPortFallbackMessage, isValidPort, resolveListenPort, shouldRecordPort
 } from '../model/ListenPortPolicy';
 import { isResumeStall, RESUME_TICK_MS } from '../model/ProcessResumePolicy';
+import { StreamLogThrottle } from '../model/StreamLogThrottle';
 
 const TAG = "vpn_session"
 
@@ -54,6 +55,12 @@ const TAG = "vpn_session"
  * （切网瞬断的发送失败/读线程自愈耗尽等）先交给C层心跳自愈
  */
 const LINK_FAIL_RESTART_LIMIT = 3;
+
+/**
+ * 数据包流日志的转发窗口：每个 Peer 每个方向至多每窗口一条（见 StreamLogThrottle）。
+ * 逐包转发在隧道有流量时每秒几十条 CommonEvent，会触发系统 CES 限流
+ */
+const STREAM_LOG_DATA_INTERVAL_MS = 1000;
 
 export class VpnSessionManager {
   private vpnConnection?: VpnConnHelper;
@@ -72,6 +79,14 @@ export class VpnSessionManager {
   private netChangeDebounceTimer?: number;
   /** SOCKET_ERROR 的 CommonEvent 发布限流时刻：冷却内不重复publish（CES风暴被系统击杀教训） */
   private lastSocketErrorPublishAt: number = 0;
+  /** 流日志限流转发（数据包日志按 Peer+方向限流，其余立即发） */
+  private readonly streamLogThrottle: StreamLogThrottle = new StreamLogThrottle(
+    STREAM_LOG_DATA_INTERVAL_MS, (msg: StreamLogMessage): void => {
+      WireGuard.event.publishVpnStreamLogs(msg);
+    });
+  /** 暂存的流日志的补发定时器与到期时刻 */
+  private streamLogFlushTimer?: number;
+  private streamLogFlushAt: number = 0;
   private netConnection?: connection.NetConnection;
   /** 网络监听注册时刻：register后系统会立即回调当前网络（netAvailable/propertiesChange基线回调），
    *  非真实网络变化——窗口期内拒绝触发重建/漫游，避免刚建好的隧道立刻被拆建 */
@@ -157,6 +172,7 @@ export class VpnSessionManager {
     // 0. 清掉待处理的网络变化去抖与冻结恢复检测（会话终止，不再需要）
     this.clearNetworkDebounce();
     this.stopResumeWatch();
+    this.clearStreamLogThrottle();
 
     // 1. 注销本层网络监听
     this.unregisterNetConnection();
@@ -235,6 +251,7 @@ export class VpnSessionManager {
 
     // 3. 更新配置并启动新连接。启动失败直接上报THROW（主进程回滚开关并Toast提示）；
     //    VEA进程保持存活（允许关闭但保留可加速用户下次启动重试）
+    this.clearStreamLogThrottle(); // 新会话：旧会话暂存的流日志不再补发
     this.currentConfigId = configId;
     this.currentDbConf = wgDbConf;
     this.currentConfig = newConfig;
@@ -295,6 +312,8 @@ export class VpnSessionManager {
       }
 
       // 2. 拆旧（准备成功后才拆，无隧道窗口压到最小）
+      // 新会话的核心流量计数从 0 开始：旧会话暂存的流日志不再补发，限流窗口也一并复位
+      this.clearStreamLogThrottle();
       try {
         await this.vpnConnection?.stopServer();
       } catch (e) {
@@ -605,7 +624,41 @@ export class VpnSessionManager {
     if (msg.direction == StreamDirection.RECEIVE && msg.success) {
       this.linkFailCount = 0;
     }
-    WireGuard.event.publishVpnStreamLogs(msg);
+    this.forwardStreamLog(msg);
+  }
+
+  /** 流日志转发主进程：数据包日志限流（逐包发 CommonEvent 会触发系统 CES 限流） */
+  private forwardStreamLog(msg: StreamLogMessage): void {
+    this.scheduleStreamLogFlush(this.streamLogThrottle.offer(msg, Date.now()));
+  }
+
+  /** 窗口内暂存的流日志到期后补发（累计值取最新一条，不补发的话流量显示会停在旧值） */
+  private scheduleStreamLogFlush(waitMs: number): void {
+    if (waitMs <= 0) {
+      return;
+    }
+    const deadline = Date.now() + waitMs;
+    if (this.streamLogFlushTimer != undefined && this.streamLogFlushAt <= deadline) {
+      return; // 已安排的补发更早（或同时）到期，无需重排
+    }
+    if (this.streamLogFlushTimer != undefined) {
+      clearTimeout(this.streamLogFlushTimer);
+    }
+    this.streamLogFlushAt = deadline;
+    this.streamLogFlushTimer = setTimeout((): void => {
+      this.streamLogFlushTimer = undefined;
+      // 仍有过早被暂存、窗口未满的日志时，按返回的剩余时间接着排下一轮
+      this.scheduleStreamLogFlush(this.streamLogThrottle.flush(Date.now()));
+    }, waitMs);
+  }
+
+  /** 会话终止：停掉补发并丢弃暂存的流日志 */
+  private clearStreamLogThrottle(): void {
+    if (this.streamLogFlushTimer != undefined) {
+      clearTimeout(this.streamLogFlushTimer);
+      this.streamLogFlushTimer = undefined;
+    }
+    this.streamLogThrottle.reset();
   }
 
   // ===== 网络监听与调整（域名端点提醒C层重解析 / IP端点重新握手，socket均不变） =====
