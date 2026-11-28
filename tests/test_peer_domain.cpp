@@ -18,10 +18,11 @@
  * 域名端点维护（tools/peer_domain.h 及 Device 中的接线）
  *
  * 两部分：
- * - 纯逻辑：isPrivateIpv4、resolvePeerDomain（解析器注入假实现）、DomainResolvePolicy
- * - 行为：同进程两个 Device 真实握手，验证端点裁决与核心自愈
- *   - Hairpin 模拟 NAT 回流：请求发往 h1，应答却来自 h3。域名端点不采用应答来源，
- *     固定 IP 端点照旧漫游（WireGuard 标准行为）
+ * - 纯逻辑：isPrivateIpv4、resolvePeerDomain（解析器注入假实现）、DomainResolvePolicy、
+ *   握手索引回收规则 canDropHandshakeIndex
+ * - 行为：同进程两个 Device 真实握手，验证漫游与核心自愈
+ *   - Hairpin 模拟路由器 NAT 回流：请求发往 h1，应答却来自 h3。对端一律漫游到应答来源
+ *     （WireGuard 标准行为）；域名端点漫游到不可达地址后，重解析把它恢复为解析结果
  *   - 握手连续失联 → 核心自己重解析并恢复；宿主提醒 → 重解析并强制握手
  *
  * 行为用例只在回环地址上收发：解析器的系统解析与公网 DNS 直查都返回 127.0.0.1，
@@ -36,6 +37,7 @@
 #include "device.h"
 #include "mesh_test_util.h"
 #include "tools/peer_domain.h"
+#include "tools/peer_stale.h"
 
 #include <arpa/inet.h>
 #include <atomic>
@@ -60,9 +62,9 @@ namespace {
     using WireGuard::PrivateKey;
     using WireGuard::PublicKey;
     using WireGuard::TimePoint;
-    using WireGuard::Tools::DOMAIN_RESOLVE_MISMATCH_GAP;
     using WireGuard::Tools::DomainResolvePolicy;
     using WireGuard::Tools::DomainResolver;
+    using WireGuard::Tools::canDropHandshakeIndex;
     using WireGuard::Tools::isPrivateIpv4;
     using WireGuard::Tools::resolvePeerDomain;
     namespace mesh = wg_mesh_test;
@@ -307,14 +309,24 @@ namespace {
         EXPECT_TRUE(policy.shouldResolveForStaleHandshake(at(30)));
     }
 
-    TEST(PeerDomainPolicyTest, MismatchIsRateLimitedWithoutMisses) {
-        // 来源不一致时握手是成功的：不要求失配，只按固定间隔限频；首次触发不受限
-        DomainResolvePolicy policy;
-        EXPECT_TRUE(policy.shouldResolveForEndpointMismatch(at(0)));
-        policy.noteResolveIssued(at(0));
-        EXPECT_FALSE(policy.shouldResolveForEndpointMismatch(at(599)));
-        EXPECT_TRUE(policy.shouldResolveForEndpointMismatch(at(600)));
-        EXPECT_EQ(std::chrono::duration_cast<std::chrono::seconds>(DOMAIN_RESOLVE_MISMATCH_GAP).count(), 600);
+    // ================= 纯逻辑：握手索引回收规则 =================
+
+    TEST(HandshakeIndexTest, ActivePeerIsNeverDropped) {
+        // 对端活跃（失联窗口内有入站）：会话仍在用，刚发过握手也不回收
+        EXPECT_FALSE(canDropHandshakeIndex(at(1000), at(1000), at(1000)));
+        EXPECT_FALSE(canDropHandshakeIndex(at(1000), at(1000 - 120), at(0)));
+    }
+
+    TEST(HandshakeIndexTest, StalePeerKeepsIndexOfRecentHandshake) {
+        // 对端失联：刚发出的握手（心跳线程同一轮里发的）登记的索引必须留给应答
+        EXPECT_FALSE(canDropHandshakeIndex(at(1000), at(500), at(1000)));
+        EXPECT_FALSE(canDropHandshakeIndex(at(1000), at(500), at(1000 - 15)));
+    }
+
+    TEST(HandshakeIndexTest, StalePeerDropsIndexAfterReplyGrace) {
+        // 握手发出超过宽限仍无应答：这次握手没有回音，索引回收
+        EXPECT_TRUE(canDropHandshakeIndex(at(1000), at(500), at(1000 - 15 - 1)));
+        EXPECT_TRUE(canDropHandshakeIndex(at(1000), at(500), at(0)));
     }
 
     TEST(PeerDomainPolicyTest, ResolveIssuedResetsMisses) {
@@ -337,11 +349,13 @@ namespace {
      * NAT 回流模拟器
      *
      *   Client ──→ h1（客户端配置的"公网地址"）──[h2]──→ Server
-     *   Client ←──[h3]（客户端看到的应答来源）←──[h2]←── Server
+     *   Client ←──[h3 或 h1]（客户端看到的应答来源）←──[h2]←── Server
      *
-     * 对客户端来说：请求发往 h1，应答却来自 h3——与"向路由器公网地址发起握手、
-     * 应答来源是路由器内网地址"同构。客户端若采用了 h3（漫游），后续数据包会发到 h3；
-     * h3 不转发，只计数，数据有去无回。
+     * 对客户端来说：请求发往 h1，应答却来自 h3——与"在家向路由器公网地址发起握手、
+     * 应答来源是路由器内网地址"同构。两个开关组合出两种网络形态：
+     * - 在家（hairpin=true）：应答来自 h3，客户端漫游到 h3；replySourceForwards=true 时
+     *   h3 也把包转发给服务端——漫游到内网地址后数据照常可用
+     * - 离家（hairpin=false）：应答直接从 h1 发回，h3 成了黑洞——漫游到的内网地址不可达
      */
     struct Hairpin {
         int h1 = -1;
@@ -351,6 +365,10 @@ namespace {
         uint16_t serverPort = 0;
         /** false = h1 收到的包直接丢弃（黑洞）：客户端自己发起的握手永远没有应答 */
         bool forward = true;
+        /** true = 服务端的应答从 h3 发回（来源与客户端请求的 h1 不同）；false = 从 h1 发回 */
+        std::atomic<bool> hairpin{true};
+        /** true = h3 把收到的包转发给服务端（内网地址可达）；false = 丢弃只计数 */
+        std::atomic<bool> replySourceForwards{false};
         sockaddr_in client{};
         bool clientKnown = false; // 仅 loop 线程读写
         std::atomic<int> clientToForwarder{0}; // h1 收到客户端的数据报
@@ -358,39 +376,40 @@ namespace {
         std::atomic<bool> stopping{false};
         std::thread worker;
 
-        static sockaddr_in loopback(const uint16_t port) {
-            sockaddr_in addr{};
-            addr.sin_family = AF_INET;
-            addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-            addr.sin_port = htons(port);
-            return addr;
+        static sockaddr_in loopback(const uint16_t port, const uint32_t addr = INADDR_LOOPBACK) {
+            sockaddr_in address{};
+            address.sin_family = AF_INET;
+            address.sin_addr.s_addr = htonl(addr);
+            address.sin_port = htons(port);
+            return address;
         }
 
         /** 绑定回环地址的系统分配端口；失败返回 -1 */
-        static int openLoopback(uint16_t &port) {
+        static int openLoopback(uint16_t &port, const uint32_t addr = INADDR_LOOPBACK) {
             const int fd = socket(AF_INET, SOCK_DGRAM, 0);
             if (fd < 0) {
                 return -1;
             }
-            sockaddr_in addr = loopback(0);
-            if (bind(fd, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) < 0) {
+            sockaddr_in address = loopback(0, addr);
+            if (bind(fd, reinterpret_cast<sockaddr *>(&address), sizeof(address)) < 0) {
                 ::close(fd); // 成员 close() 遮蔽了系统的 close：显式限定全局作用域
                 return -1;
             }
-            socklen_t len = sizeof(addr);
-            if (getsockname(fd, reinterpret_cast<sockaddr *>(&addr), &len) < 0) {
+            socklen_t len = sizeof(address);
+            if (getsockname(fd, reinterpret_cast<sockaddr *>(&address), &len) < 0) {
                 ::close(fd);
                 return -1;
             }
-            port = ntohs(addr.sin_port);
+            port = ntohs(address.sin_port);
             return fd;
         }
 
+        /** h1、h2 绑 127.0.0.1（当作"公网地址"，解析结果就是它）；h3 绑 127.0.0.2（当作"内网地址"） */
         bool open() {
             uint16_t unused = 0;
             h1 = openLoopback(publicPort);
             h2 = openLoopback(unused);
-            h3 = openLoopback(unused);
+            h3 = openLoopback(unused, INADDR_LOOPBACK + 1);
             return h1 >= 0 && h2 >= 0 && h3 >= 0;
         }
 
@@ -431,13 +450,23 @@ namespace {
                     if (n <= 0 || !clientKnown) {
                         continue;
                     }
-                    // 应答换一个套接字发回：客户端看到的来源是 h3，不是它请求的 h1
-                    sendto(h3, buf.data(), static_cast<size_t>(n), 0, reinterpret_cast<const sockaddr *>(&client),
+                    // 应答换一个套接字发回：在家时客户端看到的来源是 h3，不是它请求的 h1；
+                    // 离家后路由器不再做 NAT 回流，应答直接从 h1 回来
+                    const int out = hairpin.load(std::memory_order_acquire) ? h3 : h1;
+                    sendto(out, buf.data(), static_cast<size_t>(n), 0, reinterpret_cast<const sockaddr *>(&client),
                            sizeof(client));
                 }
                 if (fds[2].revents & POLLIN) {
-                    if (recvfrom(h3, buf.data(), buf.size(), 0, reinterpret_cast<sockaddr *>(&from), &fromLen) > 0) {
-                        clientToReplySource.fetch_add(1);
+                    const auto n = recvfrom(h3, buf.data(), buf.size(), 0, reinterpret_cast<sockaddr *>(&from),
+                                            &fromLen);
+                    if (n <= 0) {
+                        continue;
+                    }
+                    clientToReplySource.fetch_add(1);
+                    if (replySourceForwards.load(std::memory_order_acquire)) {
+                        const auto to = loopback(serverPort);
+                        sendto(h2, buf.data(), static_cast<size_t>(n), 0, reinterpret_cast<const sockaddr *>(&to),
+                               sizeof(to));
                     }
                 }
             }
@@ -499,30 +528,42 @@ namespace {
             return peer;
         }
 
-        /** 构建设备并初始化 socket（不启动线程）：之后还能调整端点、注入解析器 */
-        void init(const PeerConfig &cPeer, const PeerConfig &sPeer,
-                  const std::shared_ptr<IPAddress> &serverBind = nullptr) {
+        /** 构建服务端并初始化 socket（不启动线程）：之后 serverPort() 可用 */
+        void initServer(const PeerConfig &sPeer, const std::shared_ptr<IPAddress> &serverBind = nullptr) {
             DeviceRegisterConfig drcS{};
             drcS.client.device_name = "pd-server";
             drcS.client.private_key = skS;
             drcS.client.bind_address = serverBind;
             drcS.peers.push_back(sPeer);
+
+            server.device = std::make_unique<Device>(drcS);
+            mesh::MeshEnv::wireStreamLog(server);
+
+            tunS.create();
+            server.testFd = tunS.sv[0];
+            server.device->initSocketStart([](int &) {});
+        }
+
+        /** 构建客户端并初始化 socket（不启动线程）：之后还能调整端点、注入解析器 */
+        void initClient(const PeerConfig &cPeer) {
             DeviceRegisterConfig drcC{};
             drcC.client.device_name = "pd-client";
             drcC.client.private_key = skC;
             drcC.peers.push_back(cPeer);
 
-            server.device = std::make_unique<Device>(drcS);
             client.device = std::make_unique<Device>(drcC);
-            mesh::MeshEnv::wireStreamLog(server);
             mesh::MeshEnv::wireStreamLog(client);
 
-            tunS.create();
             tunC.create();
-            server.testFd = tunS.sv[0];
             client.testFd = tunC.sv[0];
-            server.device->initSocketStart([](int &) {});
             client.device->initSocketStart([](int &) {});
+        }
+
+        /** 构建两个设备并初始化 socket（不启动线程） */
+        void init(const PeerConfig &cPeer, const PeerConfig &sPeer,
+                  const std::shared_ptr<IPAddress> &serverBind = nullptr) {
+            initServer(sPeer, serverBind);
+            initClient(cPeer);
         }
 
         void run() {
@@ -596,32 +637,35 @@ namespace {
         }
     };
 
-    TEST_F(PeerDomainBehaviorTest, DomainPeerKeepsResolvedEndpointWhenAnswerComesFromAnotherAddress) {
+    TEST_F(PeerDomainBehaviorTest, DomainPeerRoamsToNatLoopbackAddressAtHome) {
+        // 在家：握手发往公网地址 h1，应答来自路由器内网地址 h3 → 漫游到 h3（WireGuard 标准行为）。
+        // 内网地址可达时数据照常可用——真机实测有的路由器对"发往它公网地址"的握手会应答，
+        // 之后的保活/数据包却不回，不漫游的话在家反而不通
         ASSERT_TRUE(hairpin.open());
+        hairpin.replySourceForwards = true;
         pair.genKeys();
         pair.init(Pair::clientPeer(pair.pkS, hairpin.publicPort, "peer.test"), Pair::passivePeer(pair.pkC));
         pair.client.device->setDomainResolver(fake.make());
         pair.run();
         hairpin.run(pair.serverPort());
 
-        // 客户端向 h1 发起握手，应答来自 h3：握手照常完成
         ASSERT_TRUE(waitUntil([&] { return pair.client.respRecv.load() > 0; }, 10000));
-        // 来源与端点不一致 → 请求重解析（由心跳线程转交解析线程，最迟一个心跳周期）；
-        // 解析结果仍是 127.0.0.1，端口沿用端点：端点不变
-        ASSERT_TRUE(waitUntil([&] { return fake.systemCalls.load() >= 1; }, 8000));
+        EXPECT_EQ(fake.systemCalls.load(), 0); // 握手成功：没有理由重解析
 
-        // 端点没有变成应答来源 h3：数据仍经 h1 转发到服务端，回包也收得到
+        // 漫游到 h3 后，数据直接发往 h3，不再经过 h1
+        const int toForwarderBefore = hairpin.clientToForwarder.load();
         std::vector<uint8_t> request;
         ASSERT_TRUE(echoRequestReachesServer(pair, 3000, request));
         mesh::writePacket(pair.server.testFd, mesh::kernelIcmpReply(request));
         std::vector<uint8_t> reply;
         ASSERT_TRUE(mesh::recvPacket(pair.client.testFd, reply, 3000));
         EXPECT_EQ(reply[mesh::kIcmpOffset], 0);
-        EXPECT_EQ(hairpin.clientToReplySource.load(), 0);
+        EXPECT_GE(hairpin.clientToReplySource.load(), 1);
+        EXPECT_EQ(hairpin.clientToForwarder.load(), toForwarderBefore);
     }
 
     TEST_F(PeerDomainBehaviorTest, IpPeerRoamsToAnswerSource) {
-        // 固定 IP 端点保持 WireGuard 标准行为：采用应答来源（漫游）
+        // 采用应答来源（漫游）；域名端点与固定 IP 端点行为一致
         ASSERT_TRUE(hairpin.open());
         pair.genKeys();
         pair.init(Pair::clientPeer(pair.pkS, hairpin.publicPort, nullptr), Pair::passivePeer(pair.pkC));
@@ -634,31 +678,35 @@ namespace {
         EXPECT_GE(hairpin.clientToReplySource.load(), 1);
     }
 
-    TEST_F(PeerDomainBehaviorTest, DomainPeerDoesNotAdoptPeerInitiatedHandshakeSource) {
-        // 对端主动发起握手（客户端是响应端），来源同样与配置的端点不一致
+    TEST_F(PeerDomainBehaviorTest, HostNudgeRestoresRoamedEndpointAfterLeavingHome) {
+        // 2026-11-27 真机：在家漫游到路由器内网地址，离开家后这个地址不可达，握手永远
+        // 发不到对端。宿主在网络切换时提醒 → 重解析把端点恢复为解析结果 → 恢复
         ASSERT_TRUE(hairpin.open());
-        hairpin.forward = false; // h1 黑洞：客户端自己发起的握手没有应答，只有服务端发起的握手能成功
+        hairpin.replySourceForwards = true;
         pair.genKeys();
         pair.init(Pair::clientPeer(pair.pkS, hairpin.publicPort, "peer.test"), Pair::passivePeer(pair.pkC));
         pair.client.device->setDomainResolver(fake.make());
-        // 客户端的真实地址（不经过回流路径）；服务端稍后向它发起握手
-        const Endpoint clientEndpoint{ip("127.0.0.1"), static_cast<uint16_t>(pair.client.device->localPort())};
         pair.run();
         hairpin.run(pair.serverPort());
-        // 先等客户端把自己的握手请求发往 h1（黑洞）：握手限频 5s，期间它不会再发起，
-        // 服务端此刻发起的握手就不会与客户端自己的握手撞车
-        ASSERT_TRUE(waitUntil([&] { return hairpin.clientToForwarder.load() > 0; }, 5000));
-        ASSERT_TRUE(pair.server.device->updatePeerEndpoint(pair.pkC, clientEndpoint));
 
-        // 这一组握手里客户端是响应端（服务端的 Peer 有了端点，由它的心跳线程发起）
-        ASSERT_TRUE(waitUntil([&] { return pair.client.initRecv.load() > 0; }, 5000));
-        ASSERT_TRUE(waitUntil([&] { return pair.client.respSend.load() > 0; }, 5000));
+        // 在家：漫游到 h3，数据可用
+        ASSERT_TRUE(waitUntil([&] { return pair.client.respRecv.load() > 0; }, 10000));
+        ASSERT_TRUE(echoRequestReachesServer(pair, 3000));
 
-        // 客户端以响应端身份建立了会话，但端点没有变成握手请求的来源：
-        // 出站数据仍发往配置的 h1（被黑洞），到不了服务端
-        const int toForwarderBefore = hairpin.clientToForwarder.load();
-        EXPECT_FALSE(echoRequestReachesServer(pair, 1500));
-        EXPECT_TRUE(waitUntil([&] { return hairpin.clientToForwarder.load() > toForwarderBefore; }, 2000));
+        // 离家：路由器不再做 NAT 回流（应答直接从 h1 回来），内网地址 h3 不可达
+        hairpin.hairpin = false;
+        hairpin.replySourceForwards = false;
+        EXPECT_FALSE(echoRequestReachesServer(pair, 1500)); // 端点仍是 h3：有去无回
+
+        // 宿主提醒（网络切换）：重解析发现解析结果与漫游后的端点不同，恢复端点并强制握手
+        const int responsesBefore = pair.client.respRecv.load();
+        ASSERT_TRUE(pair.client.device->resolvePeerEndpoint(pair.pkS));
+        ASSERT_TRUE(waitUntil([&] { return fake.systemCalls.load() >= 1; }, 8000));
+        ASSERT_TRUE(waitUntil([&] { return pair.client.respRecv.load() > responsesBefore; }, 8000));
+        // 端点恢复为解析结果 h1：数据经 h1 转发到服务端，也不再往不可达的 h3 发
+        const int toReplyBefore = hairpin.clientToReplySource.load();
+        ASSERT_TRUE(echoRequestReachesServer(pair, 5000));
+        EXPECT_EQ(hairpin.clientToReplySource.load(), toReplyBefore);
     }
 
     TEST_F(PeerDomainBehaviorTest, IpPeerAdoptsPeerInitiatedHandshakeSource) {
@@ -683,23 +731,26 @@ namespace {
     // ================= 行为：核心自愈 =================
 
     /**
-     * 端点失效的场景
+     * 端点失效的场景（如漫游到离开家后的内网地址：地址不可达，端口不变）
      *
-     * 域名解析得到 IPv6 回环 ::1，服务端也只绑 ::1；客户端的端点却是 IPv4 回环
-     * 127.0.0.1 上的同一端口——那个地址没有人监听，握手发不到对端
-     * （端口与服务端一致，只有地址失效；全程不离开本机）
+     * 配置的端点与域名解析结果一致：IPv6 回环 ::1 + 服务端端口（服务端只绑 ::1）。
+     * 运行时端点却已漫游到 IPv4 回环 127.0.0.1 上的同一端口——那个地址没有人监听，
+     * 握手发不到对端（端口与服务端一致，只有地址失效；全程不离开本机）
      */
     void makeStaleEndpoint(Pair &pair, FakeResolver &fake) {
         pair.genKeys();
-        PeerConfig peer = Pair::clientPeer(pair.pkS, 0, "peer.test");
+        pair.initServer(Pair::passivePeer(pair.pkC), std::make_shared<IPAddress>(ipV6()));
+        PeerConfig peer = Pair::clientPeer(pair.pkS, pair.serverPort(), "peer.test");
+        peer.endpoint.address = ipV6();
         peer.dnsPrefer = DnsPrefer::FORCE_IPV6;
-        pair.init(peer, Pair::passivePeer(pair.pkC), std::make_shared<IPAddress>(ipV6()));
+        pair.initClient(peer);
         pair.client.device->setDomainResolver(fake.make()); // IPv6 解析结果即 ::1
         ASSERT_TRUE(pair.client.device->updatePeerEndpoint(pair.pkS, Endpoint{ip("127.0.0.1"), pair.serverPort()}));
     }
 
     TEST_F(PeerDomainBehaviorTest, StaleHandshakesTriggerDomainResolve) {
-        // 握手连续失联后核心自己重解析域名，拿到正确地址并恢复，不需要宿主介入
+        // 漫游到的地址不可达、握手连续失联：核心自己重解析域名，把端点恢复为解析结果，
+        // 不需要宿主介入
         makeStaleEndpoint(pair, fake);
         pair.run();
 
@@ -722,12 +773,17 @@ namespace {
         EXPECT_GE(fake.systemCalls.load(), 1);
     }
 
-    TEST_F(PeerDomainBehaviorTest, HostNudgeWithSameAddressStillHandshakes) {
-        // 地址没变也要握手：让对端学到新网络的源地址（等价于旧实现"解析结果未变化→重新握手"）
+    /** 服务端先行、客户端随后构建：域名端点的配置里带上服务端端口（宿主下发的起始端点） */
+    void initDomainClientAtServerPort(Pair &pair, FakeResolver &fake) {
         pair.genKeys();
-        pair.init(Pair::clientPeer(pair.pkS, 0, "peer.test"), Pair::passivePeer(pair.pkC));
+        pair.initServer(Pair::passivePeer(pair.pkC));
+        pair.initClient(Pair::clientPeer(pair.pkS, pair.serverPort(), "peer.test"));
         pair.client.device->setDomainResolver(fake.make());
-        ASSERT_TRUE(pair.client.device->updatePeerEndpoint(pair.pkS, Endpoint{ip("127.0.0.1"), pair.serverPort()}));
+    }
+
+    TEST_F(PeerDomainBehaviorTest, HostNudgeWithSameAddressStillHandshakes) {
+        // 解析结果与当前端点一致也要握手：让对端学到新网络的源地址
+        initDomainClientAtServerPort(pair, fake);
         pair.run();
         ASSERT_TRUE(waitUntil([&] { return pair.client.respRecv.load() > 0; }, 10000));
 
@@ -741,10 +797,7 @@ namespace {
 
     TEST_F(PeerDomainBehaviorTest, HostNudgeStillHandshakesWhenResolveFails) {
         // 网络切换的瞬间 DNS 可能还不通：解析失败时端点保持不变，提醒照样对当前端点握手
-        pair.genKeys();
-        pair.init(Pair::clientPeer(pair.pkS, 0, "peer.test"), Pair::passivePeer(pair.pkC));
-        pair.client.device->setDomainResolver(fake.make());
-        ASSERT_TRUE(pair.client.device->updatePeerEndpoint(pair.pkS, Endpoint{ip("127.0.0.1"), pair.serverPort()}));
+        initDomainClientAtServerPort(pair, fake);
         pair.run();
         ASSERT_TRUE(waitUntil([&] { return pair.client.respRecv.load() > 0; }, 10000));
 

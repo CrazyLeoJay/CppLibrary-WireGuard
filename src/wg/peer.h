@@ -102,8 +102,6 @@ namespace WireGuard {
         // ========== 域名端点重解析（核心自愈，见 tools/peer_domain.h） ==========
         mutable std::mutex domainMutex_;
         Tools::DomainResolvePolicy domainResolvePolicy_{};
-        /** 待处理的重解析请求：收包线程发现握手包来源与端点不一致时置位，心跳线程消费 */
-        std::atomic<bool> domainResolveRequested_{false};
 
     public:
         /**
@@ -407,6 +405,9 @@ namespace WireGuard {
 
         DnsScope getDnsScope() const { return config.dnsScope; }
 
+        /** 配置的端口：重解析恢复端点时与解析地址组合（漫游可能已把端口的值改掉） */
+        uint16_t getConfiguredPort() const { return config.endpoint.port; }
+
         /** 握手请求已成功发出：计入失配统计 */
         void noteHandshakeInitiationSent();
 
@@ -416,14 +417,16 @@ namespace WireGuard {
         /** 握手请求连续失配达到阈值且已过重解析间隔 */
         bool shouldResolveDomainForStaleHandshake() const;
 
-        /** 取走待处理的重解析请求：没有请求或仍在限频期内返回 false */
-        bool takeDomainResolveRequest();
-
         /** 重解析已发起：记录时刻并退避 */
         void noteDomainResolveIssued();
 
-        /** 请求重解析域名端点（任一线程可调，只置标记，不做任何阻塞操作） */
-        void requestDomainResolve() { domainResolveRequested_.store(true, std::memory_order_release); }
+        /**
+         * 为本端握手请求登记的接收索引能否回收（Device::indexMapClear 用）
+         *
+         * 对端失联时回收其接收索引，但刚发出的握手请求所登记的索引要留给应答：
+         * 失联状态下隧道能否恢复，靠的正是这次握手。
+         */
+        bool isHandshakeIndexDroppable() const;
     };
 
 

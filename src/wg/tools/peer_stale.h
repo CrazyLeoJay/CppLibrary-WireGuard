@@ -72,6 +72,30 @@ namespace WireGuard {
             }
             return StaleVerdict::Stale;
         }
+
+        /** 握手请求发出后留给应答的时间：超过即认为这次握手没有回音，其接收索引可以回收 */
+        constexpr auto HANDSHAKE_REPLY_GRACE = std::chrono::seconds(15);
+
+        /**
+         * 本端握手请求登记的接收索引能否回收
+         *
+         * 对端活跃（失联窗口内有入站）时会话仍在用，不回收；对端失联时回收——但刚发出的
+         * 握手请求所登记的索引要留给应答：失联状态下隧道能否恢复，靠的正是这次握手。
+         * 心跳线程在同一轮里刚发完握手就做索引回收，不看这一条的话，应答永远对不上号
+         * （2026-11-28 真机：失联后每 6 秒重发握手，应答全部"未找到远端Peer"）。
+         *
+         * @param now 当前时刻
+         * @param lastInbound 最近一次入站时刻
+         * @param lastHandshakeSent 最近一次握手请求发出的时刻
+         * @return 能否回收
+         */
+        inline bool canDropHandshakeIndex(const TimePoint &now, const TimePoint &lastInbound,
+                                          const TimePoint &lastHandshakeSent) {
+            if (now - lastInbound <= PEER_STALE_WINDOW) {
+                return false;
+            }
+            return now - lastHandshakeSent > HANDSHAKE_REPLY_GRACE;
+        }
     }; // namespace Tools
 }; // namespace WireGuard
 

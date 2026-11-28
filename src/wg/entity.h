@@ -310,8 +310,8 @@ namespace WireGuard {
         uint32_t keepaliveInterval{25}; // 我们默认是需要心跳包的
         /**
          * 对端域名：端点由域名解析得到时由宿主下发，为空表示端点是固定 IP。
-         * 核心据此自己维护端点（见 tools/peer_domain.h）：握手持续失败、或握手包来源
-         * 与端点不一致时重新解析并更新端点，不依赖宿主
+         * 核心据此自己维护端点（见 tools/peer_domain.h）：握手持续失败时重新解析，
+         * 把可能已漫游到不可达地址的端点恢复为解析结果，不依赖宿主
          */
         std::string domain{};
         /** 域名解析偏好与范围，仅 domain 非空时有意义 */
