@@ -309,16 +309,14 @@ namespace WireGuard {
         return domainResolvePolicy_.shouldResolveForStaleHandshake(Clock::now());
     }
 
-    bool Peer::takeDomainResolveRequest() {
-        if (!domainResolveRequested_.exchange(false, std::memory_order_acq_rel)) {
-            return false;
-        }
-        std::lock_guard<std::mutex> lock(domainMutex_);
-        return domainResolvePolicy_.shouldResolveForEndpointMismatch(Clock::now());
-    }
-
     void Peer::noteDomainResolveIssued() {
         std::lock_guard<std::mutex> lock(domainMutex_);
         domainResolvePolicy_.noteResolveIssued(Clock::now());
+    }
+
+    bool Peer::isHandshakeIndexDroppable() const {
+        const auto now = Clock::now();
+        std::lock_guard<std::mutex> lock(handshakeMutex_);
+        return Tools::canDropHandshakeIndex(now, lastDataReceived_, lastSentHandshake_);
     }
 }; // namespace WireGuard

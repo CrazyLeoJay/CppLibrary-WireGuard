@@ -993,8 +993,9 @@ namespace WireGuard {
     void Device::indexMapClear() {
         std::lock_guard<std::mutex> guard(_indexMutex);
 
+        // 对端失联才回收；刚发出的握手请求登记的索引要留给应答（见 Peer::isHandshakeIndexDroppable）
         for (auto it = _receiverIndexPeers.begin(); it != _receiverIndexPeers.end();) {
-            if (!it->second->isActive()) {
+            if (it->second->isHandshakeIndexDroppable()) {
                 it = _receiverIndexPeers.erase(it);
             } else {
                 ++it;
@@ -1289,35 +1290,25 @@ namespace WireGuard {
     // ===== 域名端点重解析（核心自愈，见 tools/peer_domain.h） =====
 
     void Device::adoptHandshakeSource(const std::shared_ptr<Peer> &peer, const Endpoint &source) {
-        if (!peer->hasDomain()) {
-            // 固定 IP 端点：WireGuard 漫游——对端换了来源地址（NAT 映射变化/网络切换）就跟过去
-            peer->updateEndpoint(source);
-            return;
-        }
-        if (peer->getEndpoint() == source) {
-            return;
-        }
-        // 域名端点：来源与端点不一致（如路由器 NAT 回流应答的来源是内网地址）——不采用，
-        // 以域名解析结果为准，请求重新解析（限频判定见 DomainResolvePolicy）
         const Endpoint current = peer->getEndpoint();
-        LOG_INFO(
-            "Peer %{public}zu 握手包来源 %{public}s 与域名端点 %{public}s 不一致：不采用，请求重新解析域名 %{public}s",
-            peer->getIndex(), source.toIpStr().c_str(), current.toIpStr().c_str(), peer->getDomain().c_str());
-        peer->requestDomainResolve();
+        if (current == source) {
+            return;
+        }
+        // WireGuard 漫游：对端换了来源地址（NAT 映射变化/网络切换）就跟过去。
+        // 域名端点同样漫游——在家时路由器经 NAT 回流应答，来源是它的内网地址，数据只有发往
+        // 内网地址才通；离开家后内网地址不可达，由重解析把端点恢复为解析结果（见 tools/peer_domain.h）
+        peer->updateEndpoint(source);
+        LOG_INFO("Peer %{public}zu 端点漫游到握手包来源 %{public}s（原 %{public}s）", peer->getIndex(),
+                 source.toIpStr().c_str(), current.toIpStr().c_str());
     }
 
     void Device::scheduleDomainResolve(const std::shared_ptr<Peer> &peer) {
-        if (!peer->hasDomain()) {
-            return;
-        }
-        const bool byMismatch = peer->takeDomainResolveRequest();
-        const bool byStaleHandshake = peer->shouldResolveDomainForStaleHandshake();
-        if (!byMismatch && !byStaleHandshake) {
+        if (!peer->hasDomain() || !peer->shouldResolveDomainForStaleHandshake()) {
             return;
         }
         peer->noteDomainResolveIssued();
-        LOG_WARN("Peer %{public}zu 重新解析域名端点 %{public}s（%{public}s）", peer->getIndex(),
-                 peer->getDomain().c_str(), byStaleHandshake ? "握手连续失联" : "握手包来源与端点不一致");
+        LOG_WARN("Peer %{public}zu 握手连续失联，重新解析域名端点 %{public}s", peer->getIndex(),
+                 peer->getDomain().c_str());
         enqueueDomainResolve(peer->getPublicKey(), false);
     }
 
@@ -1385,8 +1376,9 @@ namespace WireGuard {
         try {
             const IPAddress address =
                 Tools::resolvePeerDomain(peer->getDomain(), peer->getDnsPrefer(), peer->getDnsScope(), domainResolver);
-            // 重解析只换地址，端口沿用当前端点
-            const Endpoint next{address, current.port};
+            // 端点恢复为"解析地址 + 配置的端口"：漫游可能同时换掉地址和端口，
+            // 所以端口不能沿用当前端点
+            const Endpoint next{address, peer->getConfiguredPort()};
             changed = !(next == current);
             LOG_INFO("Peer %{public}zu 域名 %{public}s 解析为 %{public}s（当前端点 %{public}s）", peer->getIndex(),
                      peer->getDomain().c_str(), next.toIpStr().c_str(), current.toIpStr().c_str());

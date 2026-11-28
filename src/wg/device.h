@@ -279,29 +279,27 @@ namespace WireGuard {
         void loopDomainResolveTask();
 
         /**
-         * 执行一次域名重解析：地址变了更新端点；地址变了或要求强制时发起握手
+         * 执行一次域名重解析：解析结果与当前端点（可能已经漫游）不同就恢复为解析结果；
+         * 端点恢复或要求强制时发起握手
          *
          * @param publicKey Peer公钥
-         * @param forceHandshake 地址没变也要握手（宿主提醒：让对端学到新网络的源地址）；
+         * @param forceHandshake 端点没变也要握手（宿主提醒：让对端学到新网络的源地址）；
          *                        解析失败时端点不变，同样握手
-         * @return 是否找到域名端点的 Peer 且地址发生了变化
+         * @return 是否找到域名端点的 Peer 且端点发生了变化
          */
         bool resolvePeerDomain(const PublicKey &publicKey, bool forceHandshake);
 
         /**
-         * 心跳线程每轮对每个 Peer 调用：按触发策略把需要重解析的域名端点转交解析线程
-         *
-         * 两类触发：握手连续失联（见 DomainResolvePolicy）、握手包来源与端点不一致
-         * （收包线程只置标记，由这里判定限频后转交）。
+         * 心跳线程每轮对每个 Peer 调用：握手连续失联的域名端点按触发策略转交解析线程
+         * （见 DomainResolvePolicy）
          */
         void scheduleDomainResolve(const std::shared_ptr<Peer> &peer);
 
         /**
-         * 收到通过校验的握手包后处理对端来源地址
+         * 收到通过校验的握手包后处理对端来源地址：采用来源地址（WireGuard 漫游）
          *
-         * 固定 IP 端点：采用来源地址（WireGuard 漫游，对端 NAT 映射变化/网络切换时跟过去）。
-         * 域名端点：来源与端点一致则无事可做；不一致则不采用——以域名解析结果为准，
-         * 请求重新解析（如路由器 NAT 回流应答的来源是内网地址，见 tools/peer_domain.h）。
+         * 固定 IP 端点与域名端点一视同仁——对端 NAT 映射变化/网络切换时跟过去；域名端点
+         * 漫游到不可达的地址后由重解析恢复（见 tools/peer_domain.h）。
          * 只做内存操作，可在持有索引锁时调用。
          *
          * @param peer 握手包所属的 Peer
