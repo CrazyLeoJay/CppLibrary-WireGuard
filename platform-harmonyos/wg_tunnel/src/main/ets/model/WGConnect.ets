@@ -25,7 +25,7 @@ import { RouteSkipSummary, buildRouteSkipWarning } from './RouteSkipPolicy';
 import { isIpLiteral } from './ParamsRegex';
 import { WireGuard } from './WGHelper';
 import Tools from '../tools/tools';
-import { dnsResolveByMode, getDnsMode, getDnsScope } from '../tools/DnsResolve';
+import { dnsResolveByMode, getDnsMode, getDnsScope, getResolveDnsServers } from '../tools/DnsResolve';
 
 const TAG = "WG连接"
 
@@ -352,16 +352,18 @@ export async function makeWGConf2VpnStartConfig(conf: WGDBConf): Promise<WGDevic
     let domain: string | undefined = undefined; // 端点由域名解析得到时，域名与解析偏好一并下发给C层
     let dnsMode: DnsResolveMode | undefined = undefined;
     let dnsScope: DnsScope | undefined = undefined;
+    let resolveDnsServers: string[] | undefined = undefined; // 为域名填写的解析 DNS，一并下发给C层
 
     if (await native.isIpAddress(value)) {
       // 直接IP地址，无需DNS解析
       ip = value;
       isIpv4 = await WireGuard.Tools.isIpv4(ip);
     } else {
-      // DNS解析策略：根据 dnsMode 互斥选项解析
+      // DNS解析策略：根据 dnsMode 互斥选项解析（填写的解析 DNS、权威服务器、系统解析器依次取用）
       const mode = getDnsMode(item.endpoint);
       const scope = getDnsScope(item.endpoint);
-      ip = await dnsResolveByMode(item.endpoint.ipStrOrDomain, mode, scope);
+      const dnsServers = getResolveDnsServers(item.endpoint);
+      ip = await dnsResolveByMode(item.endpoint.ipStrOrDomain, mode, scope, dnsServers);
       ip = ip.trim();
       if (!ip) {
         throw new WGAppException(`域名解析失败: ${item.endpoint.ipStrOrDomain}`);
@@ -373,6 +375,7 @@ export async function makeWGConf2VpnStartConfig(conf: WGDBConf): Promise<WGDevic
       domain = item.endpoint.ipStrOrDomain;
       dnsMode = mode;
       dnsScope = scope;
+      resolveDnsServers = dnsServers.length > 0 ? dnsServers : undefined;
     }
 
     return {
@@ -390,6 +393,7 @@ export async function makeWGConf2VpnStartConfig(conf: WGDBConf): Promise<WGDevic
       domain: domain,
       dnsMode: dnsMode,
       dnsScope: dnsScope,
+      resolveDnsServers: resolveDnsServers,
    } as PeerConfig
    }))
 

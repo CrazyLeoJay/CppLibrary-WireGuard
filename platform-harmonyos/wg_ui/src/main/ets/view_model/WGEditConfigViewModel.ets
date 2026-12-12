@@ -23,7 +23,7 @@ import PeerEditConfig from 'wg_tunnel/src/main/ets/model/entity/PeerEditConfig';
 import ClientEditConfig from 'wg_tunnel/src/main/ets/model/entity/ClientEditConfig';
 import Tools from 'wg_tunnel/src/main/ets/tools/tools';
 import WGAppException from 'wg_tunnel/src/main/ets/error/WGAppException';
-import { IPAddress, IPAddressArea, SiteUrlType, WGConfPeer, WGDBConf, getDnsMode, getDnsScope, AppFilterMode, AppFilterItem, AppFilterMeta, resolveAppFilterMode, WGSettingsPrefs } from 'wg_tunnel';
+import { IPAddress, IPAddressArea, SiteUrlType, WGConfPeer, WGDBConf, getDnsMode, getDnsScope, parseResolveDnsServers, AppFilterMode, AppFilterItem, AppFilterMeta, resolveAppFilterMode, WGSettingsPrefs } from 'wg_tunnel';
 import WGEditConfigParams from '../entity/WGEditConfigParams';
 
 const systemPasteboard: pasteboard.SystemPasteboard = pasteboard.getSystemPasteboard();
@@ -466,6 +466,22 @@ export default class WGNewConfigViewModel {
     } as WGDBConf;
   }
 
+  /**
+   * 读取并校验对端填写的解析 DNS：英文逗号分隔的 IPv4/IPv6
+   * @returns 地址列表；没有填写返回 undefined
+   * @throws 有不合法的地址时抛出
+   */
+  private async readResolveDnsServers(config: PeerEditConfig): Promise<string[] | undefined> {
+    const servers = parseResolveDnsServers(config.resolveDnsServers);
+    for (const it of servers) {
+      const isIpv4 = await WireGuard.Tools.isIpv4(it);
+      if (!isIpv4 && !(await WireGuard.Tools.isIpv6(it))) {
+        throw new WGAppException(`DNS 地址 (${it}) 不合法，必须是合法的IPv4或IPv6地址`);
+      }
+    }
+    return servers.length > 0 ? servers : undefined;
+  }
+
   private async checkForPeer(config: PeerEditConfig): Promise<WGConfPeer> {
     if (!Tools.is44Key(config.publicKey)) {
       throw new WGAppException("Peer 公钥格式异常")
@@ -480,6 +496,9 @@ export default class WGNewConfigViewModel {
     endpoint.dnsMode = config.dnsMode;
     endpoint.dnsScope = config.dnsScope;
     endpoint.forceIpv6 = undefined;
+    // 为域名填写的解析 DNS：只对域名端点保存（对端改成 IP 后输入框隐藏，残留的输入不落库）
+    endpoint.resolveDnsServers = endpoint.type === SiteUrlType.Domain
+      ? await this.readResolveDnsServers(config) : undefined;
     if (endpoint.port < 0 || endpoint.port > 65535) {
       throw new WGAppException("端口取值范围为：0-65535")
     }

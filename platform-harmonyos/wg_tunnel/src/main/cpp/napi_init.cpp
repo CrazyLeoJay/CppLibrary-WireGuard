@@ -2,9 +2,11 @@
 #include "napi/native_api.h"
 #include "WireGuardDevice.h"
 #include "tools/conf_file.h"
+#include "tools/peer_domain.h"
 #include "tools/wg_dns.h"
 #include <hilog/log.h>
 #include <memory>
+#include <string>
 #include <vector>
 
 static napi_value NAPI_Global_makeKeyPair(napi_env env, napi_callback_info info) {
@@ -348,6 +350,172 @@ static napi_value NAPI_Global_dnsToIpFromServer(napi_env env, napi_callback_info
     }
 }
 
+// ===== 域名解析（连接时的解析与「解析测试」用） =====
+//
+// 与核心自愈时的重解析是同一套流程（见 src/wg/tools/peer_domain.h）：为该域名填写的解析 DNS、
+// 域名的权威服务器、系统解析器三路并发，按这个顺序取第一个返回地址的来源；
+// 直查不经过系统 DNS 缓存。直查可能要等几秒，放到异步线程里做，不阻塞 JS 线程。
+
+/** 参数没读对时的报错前缀：宿主侧据此判断"接口不可用"并退回本地解析流程 */
+static const char *kResolveArgError = "resolveDomain参数错误";
+
+/** 一次异步解析的输入与输出：JS 线程创建，工作线程填写，完成回调里销毁 */
+struct ResolveDomainWork {
+    bool authoritativeOnly = false; // true=只向权威服务器查询
+    std::string domain;
+    bool preferIpv6 = false; // authoritativeOnly 时先要 IPv6
+    WireGuard::DnsPrefer prefer = WireGuard::DnsPrefer::PREFER_IPV4;
+    WireGuard::DnsScope scope = WireGuard::DnsScope::PREFER_WAN;
+    std::vector<std::string> dnsServers;
+    std::string address; // 解析出的地址
+    std::string error; // 非空表示失败
+    napi_deferred deferred = nullptr;
+};
+
+/** 工作线程：只碰 work，不碰 env */
+static void ResolveDomainExecute(napi_env env, void *data) {
+    (void) env;
+    auto *work = static_cast<ResolveDomainWork *>(data);
+    try {
+        WireGuard::IPAddress address{};
+        if (work->authoritativeOnly) {
+            // 发现权威服务器要查 NS：先问用户填的 DNS，再问公网 DNS
+            std::vector<std::string> bootstrapServers = work->dnsServers;
+            bootstrapServers.push_back("223.5.5.5");
+            bootstrapServers.push_back("119.29.29.29");
+            address = WireGuard::Tools::resolvePeerDomainAuthoritative(work->domain, work->preferIpv6, bootstrapServers);
+            LOG_INFO("resolveDomainAuthoritative: domain=%{public}s resolved=%{public}s", work->domain.c_str(),
+                     address.toIpStr().c_str());
+        } else {
+            WireGuard::Tools::DomainResolver resolver = WireGuard::Tools::makeSystemDomainResolver();
+            resolver.dnsServers = work->dnsServers;
+            WireGuard::Tools::DomainResolveReport report;
+            address = WireGuard::Tools::resolvePeerDomain(work->domain, work->prefer, work->scope, resolver, report);
+            LOG_INFO("resolveDomain: domain=%{public}s resolved=%{public}s（来源 %{public}s）", work->domain.c_str(),
+                     address.toIpStr().c_str(), report.source.c_str());
+            // 其余来源给出了不同的地址：多半是系统解析器（或填写的 DNS）的缓存还停在旧地址
+            for (const auto &other: report.others) {
+                LOG_WARN("resolveDomain: domain=%{public}s 另有来源给出不同地址：%{public}s", work->domain.c_str(),
+                         other.c_str());
+            }
+        }
+        work->address = address.toIpStr();
+    } catch (const std::exception &e) {
+        work->error = e.what();
+    } catch (...) {
+        work->error = "未知异常";
+    }
+}
+
+/** JS 线程：兑现或驳回 Promise，并释放 work */
+static void ResolveDomainComplete(napi_env env, napi_status status, void *data) {
+    (void) status;
+    auto *work = static_cast<ResolveDomainWork *>(data);
+    napi_value outcome = nullptr;
+    if (work->error.empty()) {
+        napi_create_string_utf8(env, work->address.c_str(), NAPI_AUTO_LENGTH, &outcome);
+        napi_resolve_deferred(env, work->deferred, outcome);
+    } else {
+        napi_value message = nullptr;
+        napi_create_string_utf8(env, work->error.c_str(), NAPI_AUTO_LENGTH, &message);
+        napi_create_error(env, nullptr, message, &outcome);
+        napi_reject_deferred(env, work->deferred, outcome);
+    }
+    delete work;
+}
+
+/**
+ * 发起一次异步域名解析，返回 Promise<string>
+ *
+ * @param authoritativeOnly true=只向权威服务器查询，参数为 (domain, preferIpv6, dnsServers)；
+ *                          false=完整解析流程，参数为 (domain, dnsMode, dnsScope, dnsServers)
+ * @throws 参数没读对（报错带 kResolveArgError 前缀）或异步任务建不起来时抛出异常
+ */
+static napi_value StartResolveDomain(napi_env env, napi_callback_info info, const bool authoritativeOnly) {
+    constexpr size_t maxArgc = 4;
+    const size_t expectedArgc = authoritativeOnly ? 3 : 4;
+    size_t argc = maxArgc;
+    napi_value args[maxArgc] = {};
+    if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc < expectedArgc) {
+        throw WireGuard::WGException("%s：参数个数应为 %d", kResolveArgError, static_cast<int>(expectedArgc));
+    }
+    auto *work = new ResolveDomainWork();
+    work->authoritativeOnly = authoritativeOnly;
+    try {
+        work->domain = NapiTools::napiGetString(env, args[0], "domain");
+        if (authoritativeOnly) {
+            if (napi_get_value_bool(env, args[1], &work->preferIpv6) != napi_ok) {
+                throw WireGuard::WGException("preferIpv6 应为布尔值");
+            }
+        } else {
+            // 取值与宿主侧 DnsResolveMode / DnsScope 一致
+            int32_t dnsMode = 0;
+            int32_t dnsScope = 0;
+            if (napi_get_value_int32(env, args[1], &dnsMode) != napi_ok ||
+                napi_get_value_int32(env, args[2], &dnsScope) != napi_ok) {
+                throw WireGuard::WGException("dnsMode 与 dnsScope 应为整数");
+            }
+            if (dnsMode < 0 || dnsMode > 3 || dnsScope < 0 || dnsScope > 1) {
+                throw WireGuard::WGException("dnsMode=%d 或 dnsScope=%d 取值超出范围", dnsMode, dnsScope);
+            }
+            work->prefer = static_cast<WireGuard::DnsPrefer>(dnsMode);
+            work->scope = static_cast<WireGuard::DnsScope>(dnsScope);
+        }
+        work->dnsServers = NapiTools::napiGetStringArray(env, args[expectedArgc - 1], "dnsServers");
+    } catch (const std::exception &e) {
+        delete work;
+        throw WireGuard::WGException("%s：%s", kResolveArgError, e.what());
+    }
+
+    napi_deferred deferred = nullptr;
+    napi_value promise = nullptr;
+    if (napi_create_promise(env, &deferred, &promise) != napi_ok) {
+        delete work;
+        throw WireGuard::WGException("%s：创建 Promise 失败", kResolveArgError);
+    }
+    work->deferred = deferred;
+    napi_value resourceName = nullptr;
+    napi_create_string_utf8(env, authoritativeOnly ? "resolveDomainAuthoritative" : "resolveDomain", NAPI_AUTO_LENGTH,
+                            &resourceName);
+    napi_async_work asyncWork = nullptr;
+    if (napi_create_async_work(env, nullptr, resourceName, ResolveDomainExecute, ResolveDomainComplete, work,
+                               &asyncWork) != napi_ok) {
+        // 任务没建成，完成回调不会被调用：这里自己释放
+        delete work;
+        throw WireGuard::WGException("%s：创建异步任务失败", kResolveArgError);
+    }
+    if (napi_queue_async_work(env, asyncWork) != napi_ok) {
+        // 提交失败：注销任务，完成回调仍会执行并释放 work
+        napi_delete_async_work(env, asyncWork);
+        throw WireGuard::WGException("%s：提交异步任务失败", kResolveArgError);
+    }
+    return promise;
+}
+
+// 解析对端域名（连接时的解析与「解析测试」用）：与核心自愈时的重解析同一套流程
+// 参数：domain、dnsMode、dnsScope、dnsServers（string[]，可为空）
+static napi_value NAPI_Global_resolveDomain(napi_env env, napi_callback_info info) {
+    try {
+        return StartResolveDomain(env, info, false);
+    } catch (const std::exception &e) {
+        LOG_ERROR("resolveDomain failed: %{public}s", e.what());
+        napi_throw_error(env, nullptr, e.what());
+        return nullptr;
+    }
+}
+
+// 只向域名的权威服务器查询（「解析测试」用，与系统解析的结果并排）
+// 参数：domain、preferIpv6（boolean）、dnsServers（string[]，可为空）
+static napi_value NAPI_Global_resolveDomainAuthoritative(napi_env env, napi_callback_info info) {
+    try {
+        return StartResolveDomain(env, info, true);
+    } catch (const std::exception &e) {
+        LOG_ERROR("resolveDomainAuthoritative failed: %{public}s", e.what());
+        napi_throw_error(env, nullptr, e.what());
+        return nullptr;
+    }
+}
+
 static napi_value NAPI_Global_wgToOfficialStr(napi_env env, napi_callback_info info) {
     try {
         napi_status ns;
@@ -381,6 +549,8 @@ static napi_value Init(napi_env env, napi_value exports) {
         {            "dnsToIp", nullptr,          NAPI_Global_dnsToIp, nullptr, nullptr, nullptr, napi_default, nullptr},
         {    "dnsToIpWithType", nullptr,  NAPI_Global_dnsToIpWithType, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"dnsToIpFromServer", nullptr, NAPI_Global_dnsToIpFromServer, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"resolveDomain", nullptr, NAPI_Global_resolveDomain, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"resolveDomainAuthoritative", nullptr, NAPI_Global_resolveDomainAuthoritative, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"wgConfToOfficialStr", nullptr,  NAPI_Global_wgToOfficialStr, nullptr, nullptr, nullptr, napi_default, nullptr},
     };
     napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);

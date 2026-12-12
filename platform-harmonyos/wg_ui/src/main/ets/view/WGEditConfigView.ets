@@ -548,6 +548,16 @@ struct PeerEditCardView {
             this.buildDnsScopeTab(DnsScope.PREFER_LOCAL, "优先本地")
           }
           .width('100%')
+
+          // 为这个域名填写的解析 DNS：连接时优先向它直查（不经过系统 DNS 缓存），
+          // 留空则只直查域名的权威服务器
+          WgCardTextInput({
+            inputValue: this.data.resolveDnsServers!!,
+            inputId: `resolveDns_${this.index}`,
+            tag: "解析DNS",
+            placeholder: "（可选，多个用英文逗号分隔）",
+            inputFilter: this.vm.inputRegex.dns,
+          })
         }
         .width('100%')
 

@@ -52,7 +52,7 @@ async function systemDnsResolve(domain: string, wantIpv6: boolean): Promise<stri
 }
 
 /**
- * IPv4 解析：系统 API 优先（与 ping 同源），失败回退 C 层 native
+ * IPv4 解析（本地流程用）：系统 API 优先，失败回退 C 层 native
  * @throws 两路均失败时抛出最后一次的异常
  */
 async function resolveIpv4SystemFirst(domain: string): Promise<string> {
@@ -64,25 +64,81 @@ async function resolveIpv4SystemFirst(domain: string): Promise<string> {
   }
 }
 
+/** 核心解析接口自身不可用（参数没传对）时 native 报错的前缀：只有这种情况才退回本地流程 */
+const NATIVE_UNAVAILABLE = 'resolveDomain参数错误';
+
+/** 去掉 IPv6 两端的方括号（C++ toIpStr() 对 IPv6 返回 [x] 的格式） */
+function stripIpv6Brackets(ip: string): string {
+  return ip.startsWith('[') && ip.endsWith(']') ? ip.substring(1, ip.length - 1) : ip;
+}
+
 /**
- * 按解析偏好解析域名
- * IPv4/IPv6 均优先使用 HarmonyOS 系统 connection API（与系统 ping 同源解析链路），
- * IPv4 失败时回退 C++ native（dnsToIpWithType）。
- * 原因：App 沙盒内 C 层 getaddrinfo 与系统解析服务不是同一条链路，存在行为差异
- * （先例：C 层 getaddrinfo(AF_INET6) 返回 EAI_SYSTEM；DDNS 短 TTL 场景下两链路
- * 缓存代次可能不同，native 层曾解析到旧一代公网 IP）
+ * 按解析偏好解析域名（域名端点解析的统一入口）
+ *
+ * 解析交给核心（native.resolveDomain），与连接后核心自己的重解析是同一套流程：
+ * 为该域名填写的解析 DNS、域名的权威服务器、系统解析器三路同时查询，按这个顺序取第一个
+ * 返回地址的来源。直查不经过系统 DNS 缓存（系统缓存固定 600 秒，DDNS 域名换 IP 后
+ * 系统解析读到的还是旧地址），所以排在系统解析器前面。
+ *
+ * 只有接口自身不可用（参数没传对）才退回本地流程 dnsResolveLocal；
+ * 解析本身失败时直接抛出，不再重复查一遍。
  *
  * @param domain 域名
  * @param mode 解析偏好（IP版本四选一）
- * @param scope 解析范围：优先广域网/优先本地（缺省=优先广域网）。
- *              本地DNS可能对自家DDNS域名返回NAT硬回流内网IP：
- *              WAN=私网结果时向公网DNS直查广域网地址；LOCAL=保留本地解析结果
- * @returns 解析后的IP字符串
+ * @param scope 解析范围：优先广域网/优先本地（缺省=优先广域网）
+ * @param dnsServers 为该域名填写的解析 DNS（缺省为空：只直查权威服务器）
+ * @returns 解析后的IP字符串（IPv6 不带方括号）
  * @throws 解析失败抛出异常
  */
 export async function dnsResolveByMode(domain: string, mode: DnsResolveMode,
-  scope: DnsScope = DnsScope.PREFER_WAN): Promise<string> {
-  LLog.info(TAG, `dnsResolveByMode: domain=${domain}, mode=${mode}, scope=${scope}`)
+  scope: DnsScope = DnsScope.PREFER_WAN, dnsServers: string[] = []): Promise<string> {
+  LLog.info(TAG, `dnsResolveByMode: domain=${domain}, mode=${mode}, scope=${scope}, dnsServers=${JSON.stringify(dnsServers)}`)
+  try {
+    const resolved = (await native.resolveDomain(domain, mode, scope, dnsServers)).trim();
+    if (!resolved) {
+      throw new Error('核心未返回解析结果');
+    }
+    const result = stripIpv6Brackets(resolved);
+    LLog.info(TAG, `dnsResolveByMode: domain=${domain}, resolved=${result}`)
+    return result;
+  } catch (e) {
+    const errMsg = e instanceof Error ? e.message : String(e);
+    if (!errMsg.includes(NATIVE_UNAVAILABLE)) {
+      LLog.error(TAG, `dnsResolveByMode failed: domain=${domain}, mode=${mode}, error=${errMsg}`)
+      throw new Error(`dnsResolveByMode failed: domain=${domain}, mode=${mode}, error=${errMsg}`);
+    }
+    LLog.warn(TAG, `核心解析接口不可用，退回本地解析流程: domain=${domain}, error=${errMsg}`)
+  }
+  return dnsResolveLocal(domain, mode, scope);
+}
+
+/**
+ * 只向域名的权威服务器查询（「解析测试」用：与本地解析的结果并排展示，一眼看出是否缓存滞后）
+ * @param domain 域名
+ * @param mode 解析偏好：决定先要 IPv4 还是 IPv6
+ * @param dnsServers 为该域名填写的解析 DNS：发现权威服务器时先问它们
+ * @returns 解析后的IP字符串（IPv6 不带方括号）
+ * @throws 查询失败抛出异常
+ */
+export async function resolveAuthoritative(domain: string, mode: DnsResolveMode,
+  dnsServers: string[] = []): Promise<string> {
+  const resolved = (await native.resolveDomainAuthoritative(domain, wantIpv6ByMode(mode), dnsServers)).trim();
+  return stripIpv6Brackets(resolved);
+}
+
+/**
+ * 本地解析流程（核心解析接口不可用时的后备）：IPv4/IPv6 均先用 HarmonyOS 系统 connection API，
+ * 失败回退 C 层 native（dnsToIpWithType）。两者在 OpenHarmony 上是同一个解析器、同一份系统缓存
+ * （先例：C 层 getaddrinfo(AF_INET6) 曾返回 EAI_SYSTEM，保留一路兜底）
+ *
+ * @param domain 域名
+ * @param mode 解析偏好（IP版本四选一）
+ * @param scope 解析范围：优先广域网/优先本地
+ * @returns 解析后的IP字符串
+ * @throws 解析失败抛出异常
+ */
+async function dnsResolveLocal(domain: string, mode: DnsResolveMode, scope: DnsScope): Promise<string> {
+  LLog.info(TAG, `dnsResolveLocal: domain=${domain}, mode=${mode}, scope=${scope}`)
   try {
     let result: string;
     let isIpv6Result = false;
@@ -117,11 +173,11 @@ export async function dnsResolveByMode(domain: string, mode: DnsResolveMode,
     if (!isIpv6Result) {
       result = await applyDnsScope(domain, result, scope);
     }
-    LLog.info(TAG, `dnsResolveByMode: domain=${domain}, resolved=${result}`)
+    LLog.info(TAG, `dnsResolveLocal: domain=${domain}, resolved=${result}`)
     return result;
   } catch (e) {
     const errMsg = e instanceof Error ? e.message : String(e);
-    LLog.error(TAG, `dnsResolveByMode failed: domain=${domain}, mode=${mode}, error=${errMsg}`)
+    LLog.error(TAG, `dnsResolveLocal failed: domain=${domain}, mode=${mode}, error=${errMsg}`)
     throw new Error(`dnsResolveByMode failed: domain=${domain}, mode=${mode}, error=${errMsg}`);
   }
 }
@@ -222,6 +278,24 @@ export function getDnsMode(sitePoint: WebSitePoint): DnsResolveMode {
  */
 export function getDnsScope(sitePoint: WebSitePoint): DnsScope {
   return sitePoint.dnsScope ?? DnsScope.PREFER_WAN;
+}
+
+/**
+ * 从 WebSitePoint 读取为该域名填写的解析 DNS；没有填写时为空数组
+ * @param sitePoint 站点点
+ * @returns DNS 服务器地址列表（按填写顺序）
+ */
+export function getResolveDnsServers(sitePoint: WebSitePoint): string[] {
+  return sitePoint.resolveDnsServers ?? [];
+}
+
+/**
+ * 解析「解析DNS」输入框的内容：英文逗号分隔，去掉首尾空白与空项
+ * @param input 输入框原文
+ * @returns DNS 服务器地址列表
+ */
+export function parseResolveDnsServers(input: string): string[] {
+  return input.split(',').map((it) => it.trim()).filter((it) => it.length > 0);
 }
 
 /**

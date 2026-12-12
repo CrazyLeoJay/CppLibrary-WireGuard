@@ -33,5 +33,7 @@ add_library(${PROJECT_NAME} SHARED
 
 target_link_libraries(${PROJECT_NAME} PUBLIC
     libace_napi.z.so libhilog_ndk.z.so
+    # DNS 直查的 socket 绑定到物理网络（OH_NetConn_BindSocket），VPN 已起时查询不走隧道
+    libnet_connection.so
     wg_mobile
 )

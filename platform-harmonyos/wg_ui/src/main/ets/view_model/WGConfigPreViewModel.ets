@@ -26,7 +26,9 @@ import {
   IPAddressArea,
   getDnsMode,
   getDnsScope,
+  getResolveDnsServers,
   dnsResolveByMode,
+  resolveAuthoritative,
   formatDnsError,
   systemDnsResolveAll,
   wantIpv6ByMode,
@@ -227,17 +229,21 @@ export default class WGConfigPreViewModel {
       return;
     }
     const mode = getDnsMode(peer.endpoint);
+    const dnsServers = getResolveDnsServers(peer.endpoint);
     try {
-      // 本地（系统DNS，全部记录，与 ping 同源）与广域网（实际采用路径）两路并行解析
+      // 三路并行：本地（系统DNS，全部记录）、权威（直接问域名的权威服务器）、
+      // 采用（连接时实际使用的解析流程：填写的解析 DNS → 权威 → 系统解析）
       const settled = await Promise.allSettled([
         systemDnsResolveAll(peer.endpoint.ipStrOrDomain, wantIpv6ByMode(mode)),
-        dnsResolveByMode(peer.endpoint.ipStrOrDomain, mode, DnsScope.PREFER_WAN),
+        resolveAuthoritative(peer.endpoint.ipStrOrDomain, mode, dnsServers),
+        dnsResolveByMode(peer.endpoint.ipStrOrDomain, mode, DnsScope.PREFER_WAN, dnsServers),
       ]);
       const local: string = settledListValue(settled[0], '解析失败');
-      const wan: string = settledValue(settled[1], '解析失败');
+      const authoritative: string = settledValue(settled[1], '解析失败');
+      const adopted: string = settledValue(settled[2], '解析失败');
       // @Trace 数组需整体重建才触发 UI 刷新
       const newResult: string[] = this.peerDnsTestResult.slice();
-      newResult[index] = `本地: ${local}\n广域网: ${wan}`;
+      newResult[index] = `本地: ${local}\n权威: ${authoritative}\n采用: ${adopted}`;
       this.peerDnsTestResult = newResult;
     } catch (e) {
       const err = e instanceof Error ? e : new Error(String(e));

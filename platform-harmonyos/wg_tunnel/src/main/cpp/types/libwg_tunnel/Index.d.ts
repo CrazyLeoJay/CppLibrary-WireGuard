@@ -74,6 +74,30 @@ export function dnsToIpWithType(domain: string, type: number): Promise<string>;
 export function dnsToIpFromServer(domain: string, type: number, server: string): Promise<string>;
 
 /**
+ * 解析对端域名（连接时的解析与「解析测试」用），与核心自愈时的重解析是同一套流程：
+ * 为该域名填写的解析 DNS、域名的权威服务器、系统解析器三路并发，
+ * 按这个顺序取第一个返回地址的来源。直查不经过系统 DNS 缓存。
+ * 在工作线程执行，不阻塞 JS 线程。
+ *
+ * @param domain 域名
+ * @param dnsMode 域名解析偏好（DnsResolveMode）
+ * @param dnsScope 域名解析范围（DnsScope）
+ * @param dnsServers 为该域名填写的解析 DNS；没有填传空数组
+ * @returns 解析出的地址（IPv6 带方括号）；各来源都失败时 reject
+ */
+export function resolveDomain(domain: string, dnsMode: number, dnsScope: number, dnsServers: string[]): Promise<string>;
+
+/**
+ * 只向域名的权威服务器查询（「解析测试」用：与系统解析的结果并排，判断是否缓存滞后）
+ *
+ * @param domain 域名
+ * @param preferIpv6 是否先要 IPv6（要不到再要 IPv4）
+ * @param dnsServers 发现权威服务器时优先询问的 DNS；没有填传空数组
+ * @returns 权威服务器给出的地址（IPv6 带方括号）；查询失败时 reject
+ */
+export function resolveDomainAuthoritative(domain: string, preferIpv6: boolean, dnsServers: string[]): Promise<string>;
+
+/**
  * @author leojay`fu
  */
 export class WireGuardDevice {

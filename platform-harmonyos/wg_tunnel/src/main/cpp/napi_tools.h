@@ -45,6 +45,9 @@ namespace NapiTools {
 
     std::string napiGetString(napi_env &env, napi_value obj, const std::string &msg = "");
 
+    /** 读取 JS 字符串数组；不是数组或元素读不出来时抛出异常 */
+    std::vector<std::string> napiGetStringArray(napi_env &env, napi_value array, const std::string &msg = "");
+
     napi_value makeNapiBool(napi_env &env, const bool &value);
     napi_value makeNapiString(napi_env &env, const std::string &value);
     

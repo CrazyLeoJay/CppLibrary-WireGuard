@@ -15,7 +15,7 @@
  *
  */
 import { LLog, DnsResolveMode, DnsScope, SiteUrlType, WebSitePoint, WireGuard } from '../../../../../Index';
-import { dnsResolveByMode, formatDnsError, getDnsMode, getDnsScope, systemDnsResolveAll, wantIpv6ByMode } from '../../tools/DnsResolve';
+import { dnsResolveByMode, formatDnsError, getDnsMode, getDnsScope, getResolveDnsServers, parseResolveDnsServers, resolveAuthoritative, systemDnsResolveAll, wantIpv6ByMode } from '../../tools/DnsResolve';
 import { AddressType } from '../ParamsRegex';
 import { UIContext } from '@kit.ArkUI';
 
@@ -47,6 +47,7 @@ export default class PeerEditConfig {
 
   @Trace dnsMode: DnsResolveMode = DnsResolveMode.PREFER_IPV4; // 解析偏好（四选一）
   @Trace dnsScope: DnsScope = DnsScope.PREFER_WAN; // 解析范围：优先广域网/优先本地
+  @Trace resolveDnsServers: string = ""; // 为域名填写的解析 DNS（IPv4/IPv6，英文逗号分隔；留空=只直查权威服务器）
   @Trace dnsTestResult: string = ""; // DNS解析测试结果
 
   // 允许访问的IP规则（英文逗号拆分为IPv4/IPv6段数组）
@@ -83,6 +84,7 @@ export default class PeerEditConfig {
     }
     this.dnsMode = getDnsMode(sitePoint);
     this.dnsScope = getDnsScope(sitePoint);
+    this.resolveDnsServers = getResolveDnsServers(sitePoint).join(',');
   }
 
   @Monitor("address")
@@ -138,15 +140,19 @@ export default class PeerEditConfig {
       return false;
     }
     try {
-      // 本地（系统DNS，全部记录，与 ping 同源）与广域网（实际采用路径）两路并行解析
+      // 三路并行：本地（系统DNS，全部记录）、权威（直接问域名的权威服务器）、
+      // 采用（连接时实际使用的解析流程：填写的解析 DNS → 权威 → 系统解析）
+      const dnsServers = parseResolveDnsServers(this.resolveDnsServers);
       const settled = await Promise.allSettled([
         systemDnsResolveAll(host, wantIpv6ByMode(this.dnsMode)),
-        dnsResolveByMode(host, this.dnsMode, DnsScope.PREFER_WAN),
+        resolveAuthoritative(host, this.dnsMode, dnsServers),
+        dnsResolveByMode(host, this.dnsMode, DnsScope.PREFER_WAN, dnsServers),
       ]);
       const local: string = settledListValue(settled[0], '解析失败');
-      const wan: string = settledValue(settled[1], '解析失败');
-      this.dnsTestResult = `本地: ${local}\n广域网: ${wan}`;
-      return settled[0].status === 'fulfilled' || settled[1].status === 'fulfilled';
+      const authoritative: string = settledValue(settled[1], '解析失败');
+      const adopted: string = settledValue(settled[2], '解析失败');
+      this.dnsTestResult = `本地: ${local}\n权威: ${authoritative}\n采用: ${adopted}`;
+      return settled[0].status === 'fulfilled' || settled[2].status === 'fulfilled';
     } catch (e) {
       const err = e instanceof Error ? e : new Error(String(e));
       this.dnsTestResult = formatDnsError(err);

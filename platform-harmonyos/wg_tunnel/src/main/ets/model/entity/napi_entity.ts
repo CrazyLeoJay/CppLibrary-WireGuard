@@ -31,11 +31,12 @@ export interface PeerConfig {
   allowedIps: IPAddressArea[]; // 允许访问的IP规则 必须有，通过这个去选择流量
   preSharedKey?: string; // 预共享密钥。可选
   keepaliveInterval?: number; // 保活时间间隔 s
-  // 以下三项仅端点由域名解析得到时下发：核心据此自己维护端点（握手持续失败、握手包来源与端点
+  // 以下四项仅端点由域名解析得到时下发：核心据此自己维护端点（握手持续失败、握手包来源与端点
   // 不一致时重新解析），宿主在网络切换时只需发提醒（resolvePeerEndpoint）。固定IP端点不传
   domain?: string; // 对端域名
   dnsMode?: DnsResolveMode; // 域名解析偏好
   dnsScope?: DnsScope; // 域名解析范围
+  resolveDnsServers?: string[]; // 为该域名填写的解析 DNS（直查，不经过系统 DNS 缓存）
 }
 
 /**
@@ -148,10 +149,10 @@ export enum DnsResolveMode {
 /**
  * DNS解析范围（互斥单选）
  *
- * 部分路由器DNS会对自家DDNS域名返回NAT硬回流的内网IP，系统解析器随之拿到
- * 本地地址；公网DNS则返回广域网地址。此选项决定两种结果的取舍：
- * - PREFER_WAN：系统结果为私网地址时，向公网DNS直查广域网地址（默认）
- * - PREFER_LOCAL：保留本地DNS解析结果（适用于本地内网有对应服务的场景）
+ * 填写的解析 DNS、权威服务器或系统解析器给出私网地址时（本地 DNS 常对自家 DDNS 域名
+ * 返回 NAT 硬回流的内网 IP），公网 DNS 返回的是广域网地址。此选项决定两种结果的取舍：
+ * - PREFER_WAN：结果为私网地址时，向公网DNS直查广域网地址（默认）
+ * - PREFER_LOCAL：保留该结果（适用于本地内网有对应服务的场景）
  */
 export enum DnsScope {
   PREFER_WAN = 0,   // 优先广域网地址（默认）
@@ -169,6 +170,7 @@ export interface WebSitePoint {
   forceIpv6?: boolean; // 兼容旧字段（废弃，但保留读取）
   dnsMode?: DnsResolveMode; // 新的互斥解析偏好
   dnsScope?: DnsScope; // 解析范围：优先广域网/优先本地（缺省=优先广域网）
+  resolveDnsServers?: string[]; // 为域名填写的解析 DNS（应用自有字段，不进导出的 conf）
 }
 
 /**

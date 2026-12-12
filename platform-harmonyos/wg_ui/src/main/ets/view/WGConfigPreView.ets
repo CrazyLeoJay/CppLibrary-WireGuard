@@ -26,6 +26,7 @@ import {
   WGEventThrow,
   getDnsMode,
   dnsModeDesc,
+  getResolveDnsServers,
   AppFilterMode,
   resolveAppFilterMode,
   isIpv6RouteUnmatched
@@ -478,11 +479,18 @@ struct PeerCardView {
         }
       }
 
-      // 仅域名时展示解析偏好（只读）与解析测试
+      // 仅域名时展示解析偏好（只读）、填写的解析 DNS 与解析测试
       if (this.data.endpoint.type == SiteUrlType.Domain) {
         Column({ space: ConfigColumnSpace }) {
           Text('DNS解析偏好').width('100%').TagStyle()
           Text(dnsModeDesc(getDnsMode(this.data.endpoint))).width('100%').TagContentStyle()
+        }
+        // 填写了才有这一行（没填时连接时只直查权威服务器）
+        if (getResolveDnsServers(this.data.endpoint).length > 0) {
+          Column({ space: ConfigColumnSpace }) {
+            Text('解析DNS').width('100%').TagStyle()
+            Text(getResolveDnsServers(this.data.endpoint).join(', ')).width('100%').TagContentStyle()
+          }
         }
 
         Row({ space: '8vp' }) {

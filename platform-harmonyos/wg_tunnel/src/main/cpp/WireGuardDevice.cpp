@@ -938,6 +938,16 @@ void GetPeer(napi_env env, napi_value arg, WireGuard::PeerConfig &peer) {
         peer.dnsScope = static_cast<WireGuard::DnsScope>(getOptionalEnumProp(env, arg, "dnsScope", 1));
         LOG_INFO("域名端点 %{public}s（解析偏好 %{public}u，范围 %{public}u）", peer.domain.c_str(),
                  static_cast<uint32_t>(peer.dnsPrefer), static_cast<uint32_t>(peer.dnsScope));
+        // 为该域名填写的解析 DNS（可选字符串数组）：直查它们不经过系统解析器的缓存。
+        // ArkTS 的可选字段未赋值时以 undefined 传入，按类型判断
+        napi_value nvResolveDns;
+        napi_get_named_property(env, arg, "resolveDnsServers", &nvResolveDns);
+        napi_valuetype resolveDnsType;
+        napi_typeof(env, nvResolveDns, &resolveDnsType);
+        if (resolveDnsType == napi_object) {
+            peer.dnsServers = NapiTools::napiGetStringArray(env, nvResolveDns, "resolveDnsServers");
+            LOG_INFO("域名端点 %{public}s 的解析 DNS %{public}zu 台", peer.domain.c_str(), peer.dnsServers.size());
+        }
     }
 }
 

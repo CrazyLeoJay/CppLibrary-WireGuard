@@ -921,6 +921,35 @@ namespace NapiTools {
         return std::string{buf.data(), len};
     }
 
+    std::vector<std::string> napiGetStringArray(napi_env &env, napi_value array, const std::string &msg) {
+        bool isArray = false;
+        napi_status ns = napi_is_array(env, array, &isArray);
+        if (ns != napi_ok || !isArray) {
+            THROW_WG_EXCEPTION("NapiTools::napiGetStringArray方法：参数不是数组，参数=%s", msg.c_str());
+        }
+        uint32_t length = 0;
+        ns = napi_get_array_length(env, array, &length);
+        if (ns != napi_ok) {
+            THROW_WG_EXCEPTION(
+                "NapiTools::napiGetStringArray方法：获取数组长度失败，参数=%s，napi_get_array_length返回错误码=%d",
+                msg.c_str(), ns
+            );
+        }
+        std::vector<std::string> values;
+        for (uint32_t i = 0; i < length; ++i) {
+            napi_value item;
+            ns = napi_get_element(env, array, i, &item);
+            if (ns != napi_ok) {
+                THROW_WG_EXCEPTION(
+                    "NapiTools::napiGetStringArray方法：读取数组元素失败，参数=%s，索引=%d，napi_get_element返回错误码=%d",
+                    msg.c_str(), i, ns
+                );
+            }
+            values.push_back(napiGetString(env, item, msg));
+        }
+        return values;
+    }
+
     napi_value makeNapiBool(napi_env &env, const bool &value) {
         napi_value nvBool;
         auto ns = napi_get_boolean(env, value, &nvBool);
