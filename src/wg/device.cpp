@@ -1374,14 +1374,32 @@ namespace WireGuard {
         const Endpoint current = peer->getEndpoint();
         bool changed = false;
         try {
-            const IPAddress address =
-                Tools::resolvePeerDomain(peer->getDomain(), peer->getDnsPrefer(), peer->getDnsScope(), domainResolver);
+            // 解析 DNS 是每个端点各自配置的：在共享解析器的基础上带上这个端点的配置
+            Tools::DomainResolver resolver = domainResolver;
+            resolver.dnsServers = peer->getDnsServers();
+            Tools::DomainResolveReport report;
+            const IPAddress address = Tools::resolvePeerDomain(peer->getDomain(), peer->getDnsPrefer(),
+                                                               peer->getDnsScope(), resolver, report);
             // 端点恢复为"解析地址 + 配置的端口"：漫游可能同时换掉地址和端口，
             // 所以端口不能沿用当前端点
             const Endpoint next{address, peer->getConfiguredPort()};
             changed = !(next == current);
-            LOG_INFO("Peer %{public}zu 域名 %{public}s 解析为 %{public}s（当前端点 %{public}s）", peer->getIndex(),
-                     peer->getDomain().c_str(), next.toIpStr().c_str(), current.toIpStr().c_str());
+            LOG_INFO("Peer %{public}zu 域名 %{public}s 解析为 %{public}s（来源 %{public}s；当前端点 %{public}s）",
+                     peer->getIndex(), peer->getDomain().c_str(), next.toIpStr().c_str(), report.source.c_str(),
+                     current.toIpStr().c_str());
+            for (const auto &other: report.others) {
+                // 其余来源给出了不同的地址：多半是系统解析器（或填写的 DNS）的缓存还停在旧地址
+                LOG_WARN("Peer %{public}zu 域名 %{public}s 另有来源给出不同地址：%{public}s", peer->getIndex(),
+                         peer->getDomain().c_str(), other.c_str());
+            }
+            for (const auto &failure: report.failures) {
+                LOG_INFO("Peer %{public}zu 域名 %{public}s 没有结果的来源：%{public}s", peer->getIndex(),
+                         peer->getDomain().c_str(), failure.c_str());
+            }
+            if (!report.note.empty()) {
+                LOG_WARN("Peer %{public}zu 域名 %{public}s：%{public}s", peer->getIndex(), peer->getDomain().c_str(),
+                         report.note.c_str());
+            }
             if (changed) {
                 peer->updateEndpoint(next);
             }

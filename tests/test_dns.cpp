@@ -22,6 +22,7 @@
  * @url https://github.com/CrazyLeoJay
  */
 #include "gtest/gtest.h"
+#include "tools/dns_authority.h"
 #include "tools/wg_dns.h"
 
 
@@ -156,4 +157,252 @@ TEST(DNS, parseDnsResponseSkipsCname) {
     const auto *bytes = reinterpret_cast<const uint8_t *>(&out.ip.ipv4);
     EXPECT_EQ(bytes[0], 1);
     EXPECT_EQ(bytes[3], 4);
+}
+
+// ===== 报文结构解析（权威直查要读 NS 记录、glue 与 AA 标志） =====
+
+namespace {
+    void putUint16(std::vector<uint8_t> &out, const uint16_t value) {
+        out.push_back(static_cast<uint8_t>(value >> 8));
+        out.push_back(static_cast<uint8_t>(value & 0xFF));
+    }
+
+    void putUint32(std::vector<uint8_t> &out, const uint32_t value) {
+        for (int shift = 24; shift >= 0; shift -= 8) {
+            out.push_back(static_cast<uint8_t>(value >> shift));
+        }
+    }
+
+    /** 以标签长度前缀编码域名 */
+    std::vector<uint8_t> encodeName(const std::string &name) {
+        std::vector<uint8_t> out;
+        std::string label;
+        for (size_t i = 0; i <= name.size(); ++i) {
+            if (i == name.size() || name[i] == '.') {
+                if (!label.empty()) {
+                    out.push_back(static_cast<uint8_t>(label.size()));
+                    out.insert(out.end(), label.begin(), label.end());
+                    label.clear();
+                }
+            } else {
+                label += name[i];
+            }
+        }
+        out.push_back(0);
+        return out;
+    }
+
+    /** 追加一条资源记录；属主名用压缩指针指向 nameOffset */
+    void appendRecord(std::vector<uint8_t> &resp, const size_t nameOffset, const uint16_t type, const uint32_t ttl,
+                      const std::vector<uint8_t> &rdata) {
+        resp.push_back(0xC0);
+        resp.push_back(static_cast<uint8_t>(nameOffset));
+        putUint16(resp, type);
+        putUint16(resp, 1); // CLASS=IN
+        putUint32(resp, ttl);
+        putUint16(resp, static_cast<uint16_t>(rdata.size()));
+        resp.insert(resp.end(), rdata.begin(), rdata.end());
+    }
+
+    /** 把查询报文的头部改成应答：FLAGS 与应答/授权/附加三段的记录数 */
+    void setHeader(std::vector<uint8_t> &resp, const uint16_t flags, const uint16_t answers,
+                   const uint16_t authority = 0, const uint16_t additional = 0) {
+        resp[2] = static_cast<uint8_t>(flags >> 8);
+        resp[3] = static_cast<uint8_t>(flags & 0xFF);
+        resp[6] = static_cast<uint8_t>(answers >> 8);
+        resp[7] = static_cast<uint8_t>(answers & 0xFF);
+        resp[8] = static_cast<uint8_t>(authority >> 8);
+        resp[9] = static_cast<uint8_t>(authority & 0xFF);
+        resp[10] = static_cast<uint8_t>(additional >> 8);
+        resp[11] = static_cast<uint8_t>(additional & 0xFF);
+    }
+
+    /** 应答里第一条 A/AAAA 记录的地址文本（不带方括号） */
+    std::string firstAddressText(const WireGuard::DNS::DnsMessage &message, const uint16_t qtype) {
+        for (const auto &record: message.answers) {
+            if (record.type == qtype && record.hasAddress) {
+                return record.address.toIpStr();
+            }
+        }
+        return "";
+    }
+} // namespace
+
+TEST(DNS, buildDnsQueryWithoutRecursion) {
+    // 向权威服务器查询时不请求递归：RD=0
+    const auto q = WireGuard::DNS::buildDnsQuery(0x1234, "ycble.com", 2, false);
+    EXPECT_EQ(q[2], 0x00); // FLAGS: RD=0
+    EXPECT_EQ(q[q.size() - 4], 0x00);
+    EXPECT_EQ(q[q.size() - 3], 0x02); // QTYPE=2(NS)
+    // 默认仍然带 RD=1（向递归 DNS 查询）
+    EXPECT_EQ(WireGuard::DNS::buildDnsQuery(0x1234, "ycble.com", 2)[2], 0x01);
+}
+
+TEST(DNS, parseDnsMessageReadsNsAnswerAndGlue) {
+    // 递归 DNS 对 "NS ycble.com" 的应答：应答段一条 NS，附加段带 glue 的 A 记录（属主名是指针）
+    std::vector<uint8_t> resp = WireGuard::DNS::buildDnsQuery(0x1234, "ycble.com", 2);
+    // Header(12) + QNAME(1+5+1+3+1=11) + QTYPE/QCLASS(4) = 27；NS 记录 2+10=12 字节后是 RDATA
+    const size_t nsNameOffset = 27 + 12;
+    setHeader(resp, 0x8180, 1, 0, 1);
+    appendRecord(resp, 12, 2, 86400, encodeName("JESSE.dnspod.NET")); // 属主名：问题里的域名
+    const size_t additionalOffset = resp.size();
+    appendRecord(resp, nsNameOffset, 1, 600, {203, 0, 113, 53}); // glue：属主名指回上面的 NS 目标名
+
+    WireGuard::DNS::DnsMessage message{};
+    ASSERT_TRUE(WireGuard::DNS::parseDnsMessage(resp, 0x1234, message));
+    EXPECT_TRUE(message.isResponse);
+    EXPECT_FALSE(message.authoritativeAnswer); // 递归 DNS 的应答不带 AA
+    EXPECT_EQ(message.rcode, 0);
+
+    ASSERT_EQ(message.answers.size(), static_cast<size_t>(1));
+    EXPECT_EQ(message.answers[0].type, 2);
+    EXPECT_EQ(message.answers[0].name, "ycble.com"); // 解压、小写、不带结尾点
+    EXPECT_EQ(message.answers[0].target, "jesse.dnspod.net");
+    EXPECT_EQ(message.answers[0].ttl, 86400U);
+    EXPECT_FALSE(message.answers[0].hasAddress);
+
+    ASSERT_EQ(message.additional.size(), static_cast<size_t>(1));
+    EXPECT_EQ(message.additional[0].type, 1);
+    EXPECT_EQ(message.additional[0].name, "jesse.dnspod.net"); // 压缩指针解出来的名字与 NS 目标一致
+    EXPECT_TRUE(message.additional[0].hasAddress);
+    EXPECT_EQ(message.additional[0].address.toIpStr(), "203.0.113.53");
+    EXPECT_EQ(additionalOffset, static_cast<size_t>(27 + 12 + encodeName("jesse.dnspod.net").size()));
+}
+
+TEST(DNS, parseDnsMessageReadsAuthoritativeAnswerFlags) {
+    // 权威服务器的应答：QR=1 AA=1 RD=0 RA=0
+    std::vector<uint8_t> resp = WireGuard::DNS::buildDnsQuery(0x0001, "ros.ycble.com", 1, false);
+    setHeader(resp, 0x8400, 1);
+    appendRecord(resp, 12, 1, 600, {203, 0, 113, 85});
+    WireGuard::DNS::DnsMessage message{};
+    ASSERT_TRUE(WireGuard::DNS::parseDnsMessage(resp, 0x0001, message));
+    EXPECT_TRUE(message.authoritativeAnswer);
+    EXPECT_FALSE(message.truncation);
+    EXPECT_EQ(firstAddressText(message, 1), "203.0.113.85");
+    EXPECT_EQ(firstAddressText(message, 28), ""); // 没有 AAAA
+
+    // AA=1 且 RCODE=3：权威服务器确认域名不存在
+    setHeader(resp, 0x8583, 0);
+    ASSERT_TRUE(WireGuard::DNS::parseDnsMessage(resp, 0x0001, message));
+    EXPECT_TRUE(message.authoritativeAnswer);
+    EXPECT_EQ(message.rcode, 3);
+    EXPECT_TRUE(message.answers.empty());
+
+    // TC=1：应答被截断，不能当完整答案用
+    setHeader(resp, 0x8600, 0);
+    ASSERT_TRUE(WireGuard::DNS::parseDnsMessage(resp, 0x0001, message));
+    EXPECT_TRUE(message.truncation);
+}
+
+TEST(DNS, parseDnsMessageReadsIpv6AndAuthoritySection) {
+    std::vector<uint8_t> resp = WireGuard::DNS::buildDnsQuery(0x0002, "ros.ycble.com", 28, false);
+    std::vector<uint8_t> rdata(16, 0);
+    rdata[0] = 0x24;
+    rdata[15] = 0x01;
+    setHeader(resp, 0x8400, 1, 1, 0);
+    appendRecord(resp, 12, 28, 600, rdata);
+    appendRecord(resp, 12, 6, 600, encodeName("dns.ycble.com")); // 授权段：一条没有类型的占位 SOA
+    WireGuard::DNS::DnsMessage message{};
+    ASSERT_TRUE(WireGuard::DNS::parseDnsMessage(resp, 0x0002, message));
+    ASSERT_EQ(message.answers.size(), static_cast<size_t>(1));
+    EXPECT_EQ(message.answers[0].address.family, WireGuard::IPAddress::IPv6);
+    EXPECT_EQ(message.answers[0].address.ip.ipv6[0], 0x24);
+    ASSERT_EQ(message.authority.size(), static_cast<size_t>(1));
+    EXPECT_EQ(message.authority[0].type, 6);
+    EXPECT_TRUE(message.authority[0].target.empty()); // 只有 NS/CNAME 读目标名，SOA 不解析
+    EXPECT_TRUE(message.additional.empty());
+}
+
+TEST(DNS, parseDnsMessageRejectsMalformedPackets) {
+    // 声称有一条应答，报文却没有记录：判为残缺
+    std::vector<uint8_t> truncated = WireGuard::DNS::buildDnsQuery(0x0003, "a.b", 1);
+    setHeader(truncated, 0x8400, 1);
+    WireGuard::DNS::DnsMessage message{};
+    EXPECT_FALSE(WireGuard::DNS::parseDnsMessage(truncated, 0x0003, message));
+
+    // RDLENGTH 超出报文长度
+    std::vector<uint8_t> badLength = WireGuard::DNS::buildDnsQuery(0x0003, "a.b", 1);
+    setHeader(badLength, 0x8400, 1);
+    appendRecord(badLength, 12, 1, 600, {1, 2, 3, 4});
+    badLength[badLength.size() - 5] = 0x00;
+    badLength[badLength.size() - 6] = 0x7F; // RDLENGTH=0x007F
+    EXPECT_FALSE(WireGuard::DNS::parseDnsMessage(badLength, 0x0003, message));
+
+    // 事务ID 不符 / 不是响应（QR=0）
+    EXPECT_FALSE(WireGuard::DNS::parseDnsMessage(truncated, 0x1111, message));
+    truncated[2] = 0x04;
+    EXPECT_FALSE(WireGuard::DNS::parseDnsMessage(truncated, 0x0003, message));
+
+    // 指向后面的压缩指针：不接受
+    std::vector<uint8_t> loop = WireGuard::DNS::buildDnsQuery(0x0003, "a.b", 1);
+    setHeader(loop, 0x8400, 1);
+    loop.push_back(0xC0);
+    loop.push_back(0xFF);
+    EXPECT_FALSE(WireGuard::DNS::parseDnsMessage(loop, 0x0003, message));
+}
+
+TEST(DNS, parseDnsResponseRequiresSuccessRcode) {
+    // NXDOMAIN：即使报文结构完整也不算取到地址
+    std::vector<uint8_t> resp = WireGuard::DNS::buildDnsQuery(0x0004, "a.b", 1);
+    setHeader(resp, 0x8583, 0);
+    WireGuard::IPAddress out{};
+    EXPECT_FALSE(WireGuard::DNS::parseDnsResponse(resp, 0x0004, 1, out));
+
+    // A 记录的 RDLENGTH 不是 4：不是合法地址，跳过
+    std::vector<uint8_t> odd = WireGuard::DNS::buildDnsQuery(0x0004, "a.b", 1);
+    setHeader(odd, 0x8400, 1);
+    appendRecord(odd, 12, 1, 600, {1, 2, 3});
+    EXPECT_FALSE(WireGuard::DNS::parseDnsResponse(odd, 0x0004, 1, out));
+}
+
+// ===== 权威服务器所在 zone 的推导 =====
+
+TEST(DnsAuthority, ZoneCandidatesWalkUpToTheRegistrableZone) {
+    using WireGuard::Tools::authoritativeZoneCandidates;
+    EXPECT_EQ(authoritativeZoneCandidates("ros.ycble.com"),
+              std::vector<std::string>({"ros.ycble.com", "ycble.com"}));
+    EXPECT_EQ(authoritativeZoneCandidates("a.b.example.com"),
+              std::vector<std::string>({"a.b.example.com", "b.example.com", "example.com"}));
+    // 自下而上：域名自己可能就是 zone（有自己的 NS 记录）
+    EXPECT_EQ(authoritativeZoneCandidates("ycble.com"), std::vector<std::string>({"ycble.com"}));
+    // 大小写与结尾点不影响；不足两个标签的没有 zone
+    EXPECT_EQ(authoritativeZoneCandidates("Home.Example.COM."),
+              std::vector<std::string>({"home.example.com", "example.com"}));
+    EXPECT_TRUE(authoritativeZoneCandidates("localhost").empty());
+    EXPECT_TRUE(authoritativeZoneCandidates("").empty());
+}
+
+// ===== 真实网络：权威直查（依赖外网） =====
+//
+// 不拿系统解析器交叉验证：本地路由器常对 DDNS 域名做 NAT 回流，系统结果与公网答案本来就不同。
+
+TEST(DnsAuthority, LiveAuthoritativeAnswerIsOneOfThePublicRecords) {
+    // example.com 有多条 A 记录，递归 DNS 每次应答会轮换顺序：不能按"第一条"比对，
+    // 权威直查拿到的地址必须出现在公网递归 DNS 给出的记录集合里
+    const WireGuard::IPAddress authoritative =
+        WireGuard::Tools::sharedAuthoritativeDns().resolve("example.com", WireGuard::IPAddress::IPv4,
+                                                           {"223.5.5.5", "119.29.29.29"});
+    const WireGuard::DNS::DnsMessage recursive =
+        WireGuard::DNS::queryDnsServer("223.5.5.5", "example.com", 1, true, 4000);
+    EXPECT_EQ(authoritative.family, WireGuard::IPAddress::IPv4);
+    bool listed = false;
+    for (const auto &record: recursive.answers) {
+        listed = listed || (record.hasAddress && record.address == authoritative);
+    }
+    EXPECT_TRUE(listed) << authoritative.toIpStr();
+}
+
+TEST(DnsAuthority, LiveAuthoritativeResolvesDdnsDomain) {
+    // DDNS 域名：先问自己这一级（没有 NS），再问到 synology.me，随后向它的权威服务器要地址
+    const WireGuard::IPAddress address = WireGuard::Tools::sharedAuthoritativeDns().resolve(
+        "leojay.synology.me", WireGuard::IPAddress::IPv4, {"223.5.5.5", "119.29.29.29"});
+    EXPECT_EQ(address.family, WireGuard::IPAddress::IPv4);
+    EXPECT_NE(address.ip.ipv4, 0U);
+    EXPECT_FALSE(address.toIpStr().empty());
+}
+
+TEST(DnsAuthority, LiveAuthoritativeRejectsUnknownDomain) {
+    EXPECT_THROW(WireGuard::Tools::sharedAuthoritativeDns().resolve("no-such-host.invalid",
+                                                                    WireGuard::IPAddress::IPv4, {"223.5.5.5"}),
+                 std::exception);
 }

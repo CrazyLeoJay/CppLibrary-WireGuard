@@ -297,7 +297,7 @@ namespace WireGuard {
      * 取值与宿主侧 DnsScope 一致，由宿主原样下发
      */
     enum class DnsScope : uint8_t {
-        PREFER_WAN = 0, // 优先广域网地址：系统解析为私网 IPv4 时向公网 DNS 直查
+        PREFER_WAN = 0, // 优先广域网地址：解析结果为私网 IPv4 时向公网 DNS 直查
         PREFER_LOCAL = 1, // 保留本地解析结果
     };
 
@@ -317,6 +317,11 @@ namespace WireGuard {
         /** 域名解析偏好与范围，仅 domain 非空时有意义 */
         DnsPrefer dnsPrefer{DnsPrefer::PREFER_IPV4};
         DnsScope dnsScope{DnsScope::PREFER_WAN};
+        /**
+         * 用户为这个域名填写的解析 DNS（仅 domain 非空时有意义），按填写顺序依次尝试。
+         * 向它们直查不经过系统解析器的缓存；为空时直查域名的权威服务器（见 tools/peer_domain.h）
+         */
+        std::vector<std::string> dnsServers{};
     };
 
 

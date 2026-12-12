@@ -39,13 +39,16 @@
 #include "tools/peer_domain.h"
 #include "tools/peer_stale.h"
 
+#include <algorithm>
 #include <arpa/inet.h>
 #include <atomic>
 #include <chrono>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <poll.h>
 #include <stdexcept>
+#include <string>
 #include <sys/socket.h>
 #include <thread>
 #include <unistd.h>
@@ -63,6 +66,7 @@ namespace {
     using WireGuard::PublicKey;
     using WireGuard::TimePoint;
     using WireGuard::Tools::DomainResolvePolicy;
+    using WireGuard::Tools::DomainResolveReport;
     using WireGuard::Tools::DomainResolver;
     using WireGuard::Tools::canDropHandshakeIndex;
     using WireGuard::Tools::isPrivateIpv4;
@@ -85,60 +89,118 @@ namespace {
 
     /** 假解析器：不碰网络。记录每次调用的地址族与服务器，按预设返回或抛异常 */
     struct FakeResolver {
-        /** answer：系统解析与公网 DNS 直查的应答地址（行为用例传回环地址） */
-        explicit FakeResolver(const char *answer = kPublicIp): ipv4(ip(answer)), directAnswer(ip(answer)) {}
+        /** answer：系统解析与直查的应答地址（行为用例传回环地址） */
+        explicit FakeResolver(const char *answer = kPublicIp)
+            : ipv4(ip(answer)), directAnswer(ip(answer)), authoritativeAnswer(ip(answer)) {}
         IPAddress ipv4;
         IPAddress ipv6 = ipV6();
         IPAddress directAnswer;
+        IPAddress authoritativeAnswer;
         // 行为用例会在设备运行期间改动这两项（解析线程读取），故用原子量
         std::atomic<bool> ipv4Throws{false};
         std::atomic<bool> ipv6Throws{false};
         bool directThrows = false;
-        /** 查询这些服务器时抛异常（模拟该公网 DNS 超时） */
+        /** 查询这些服务器时抛异常（模拟该 DNS 超时） */
         std::vector<std::string> directFailingServers;
-        /** 调用记录（仅纯逻辑用例在同一线程读取；行为用例只读原子计数） */
+        /** 这些服务器各给出自己的地址（覆盖 directAnswer）；只在解析开始前设置 */
+        std::map<std::string, IPAddress> directAnswers;
+        /**
+         * 是否提供"权威直查"这个来源。生产环境总是提供；行为用例默认不提供，
+         * 只剩系统解析一个来源时它在当前线程里查，调用次数是确定的
+         */
+        bool enableAuthoritative = false;
+        std::atomic<bool> authoritativeThrows{false};
+        /** 权威直查最近一次收到的引导 DNS（逗号连接），只在解析结束后读取 */
+        std::string authoritativeBootstraps;
+        /** 调用记录（互斥保护）。有并发来源时顺序不确定，只断言次数或成员 */
         std::vector<std::string> calls;
         std::atomic<int> systemCalls{0};
         std::atomic<int> directCalls{0};
+        std::atomic<int> authoritativeCalls{0};
 
         DomainResolver make() {
             DomainResolver resolver;
+            // 各 lambda 把对 this 的最后一次访问留在计数上：系统解析可能在后台线程里跑，
+            // 用例等到计数达标后再析构 fake 是安全的
             resolver.system = [this](const std::string &, const IPAddress::Family family) {
-                const std::lock_guard<std::mutex> lock(mutex);
-                calls.push_back(family == IPAddress::IPv4 ? "system:v4" : "system:v6");
+                IPAddress answer;
+                bool fails = false;
+                {
+                    const std::lock_guard<std::mutex> lock(mutex);
+                    calls.push_back(family == IPAddress::IPv4 ? "system:v4" : "system:v6");
+                    fails = family == IPAddress::IPv4 ? ipv4Throws.load() : ipv6Throws.load();
+                    answer = family == IPAddress::IPv4 ? ipv4 : ipv6;
+                }
                 systemCalls.fetch_add(1);
-                if (family == IPAddress::IPv4) {
-                    if (ipv4Throws) {
-                        throw std::runtime_error("v4 fail");
-                    }
-                    return ipv4;
+                if (fails) {
+                    throw std::runtime_error("v4/v6 fail");
                 }
-                if (ipv6Throws) {
-                    throw std::runtime_error("v6 fail");
-                }
-                return ipv6;
+                return answer;
             };
             resolver.direct = [this](const std::string &, const IPAddress::Family, const std::string &server) {
-                const std::lock_guard<std::mutex> lock(mutex);
-                calls.push_back("direct:" + server);
+                IPAddress answer;
+                bool fails = false;
+                {
+                    const std::lock_guard<std::mutex> lock(mutex);
+                    calls.push_back("direct:" + server);
+                    fails = directThrows || std::find(directFailingServers.begin(), directFailingServers.end(), server) !=
+                                                 directFailingServers.end();
+                    const auto it = directAnswers.find(server);
+                    answer = it == directAnswers.end() ? directAnswer : it->second;
+                }
                 directCalls.fetch_add(1);
-                if (directThrows) {
+                if (fails) {
                     throw std::runtime_error("direct fail");
                 }
-                for (const auto &failing: directFailingServers) {
-                    if (failing == server) {
-                        throw std::runtime_error("direct fail");
-                    }
-                }
-                return directAnswer;
+                return answer;
             };
+            if (enableAuthoritative) {
+                resolver.authoritative = [this](const std::string &, const IPAddress::Family family,
+                                                 const std::vector<std::string> &bootstrapServers) {
+                    bool fails = false;
+                    {
+                        const std::lock_guard<std::mutex> lock(mutex);
+                        calls.push_back(family == IPAddress::IPv4 ? "authoritative:v4" : "authoritative:v6");
+                        fails = authoritativeThrows.load();
+                        std::string joined;
+                        for (const auto &server: bootstrapServers) {
+                            joined += joined.empty() ? "" : ",";
+                            joined += server;
+                        }
+                        authoritativeBootstraps = joined;
+                    }
+                    authoritativeCalls.fetch_add(1);
+                    if (fails) {
+                        throw std::runtime_error("authoritative fail");
+                    }
+                    return authoritativeAnswer;
+                };
+            }
             resolver.publicServers = {"223.5.5.5", "119.29.29.29"};
             return resolver;
         }
 
+        /** 调用记录里是否有这一条（只在各来源都跑完后读取） */
+        bool called(const std::string &call) const {
+            const std::lock_guard<std::mutex> lock(mutex);
+            return std::find(calls.begin(), calls.end(), call) != calls.end();
+        }
+
     private:
-        std::mutex mutex;
+        mutable std::mutex mutex;
     };
+
+    /**
+     * 等后台的系统解析调用达到 expected 次
+     * 直查来源先出了结果时没人等它，但它的 lambda 还在用 fake：必须等它跑完才能析构
+     */
+    bool systemCallsSettled(FakeResolver &fake, const int expected) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (fake.systemCalls.load() < expected && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return fake.systemCalls.load() == expected;
+    }
 
     // ================= 纯逻辑：解析策略 =================
 
@@ -246,6 +308,176 @@ namespace {
         EXPECT_EQ(resolvePeerDomain("peer.test", DnsPrefer::FORCE_IPV6, DnsScope::PREFER_WAN, fake.make()).family,
                   IPAddress::IPv6);
         EXPECT_EQ(fake.directCalls.load(), 0);
+    }
+
+    // ================= 纯逻辑：多个来源的选用（只看解析是否成功） =================
+    //
+    // 有直查来源（配置的 DNS、权威）时系统解析在后台线程里跑：各用例结束时用
+    // systemCallsSettled 等它跑完，再析构 fake。
+
+    TEST(PeerDomainTest, ConfiguredDnsAnswerIsUsedBeforeSystem) {
+        // 填写的 DNS 一返回地址就用它，系统解析器给出的是另一个地址也不管
+        FakeResolver fake;
+        DomainResolver resolver = fake.make();
+        resolver.dnsServers = {"198.51.100.1"};
+        fake.directAnswers = {{"198.51.100.1", ip("203.0.113.20")}};
+        DomainResolveReport report;
+        EXPECT_EQ(resolvePeerDomain("peer.test", DnsPrefer::PREFER_IPV4, DnsScope::PREFER_WAN, resolver, report).toIpStr(),
+                  "203.0.113.20");
+        EXPECT_EQ(report.source, "配置DNS(198.51.100.1)");
+        EXPECT_TRUE(report.failures.empty());
+        EXPECT_TRUE(fake.called("direct:198.51.100.1"));
+        ASSERT_TRUE(systemCallsSettled(fake, 1)); // 系统解析器同时也在查，只是没被采用
+    }
+
+    TEST(PeerDomainTest, NextConfiguredDnsIsUsedWhenFirstOneFails) {
+        // 第一台填写的 DNS 查询失败：按填写顺序换下一台，仍先于权威与系统
+        FakeResolver fake;
+        DomainResolver resolver = fake.make();
+        resolver.dnsServers = {"198.51.100.1", "198.51.100.2"};
+        fake.directFailingServers = {"198.51.100.1"};
+        DomainResolveReport report;
+        EXPECT_EQ(resolvePeerDomain("peer.test", DnsPrefer::PREFER_IPV4, DnsScope::PREFER_WAN, resolver, report).toIpStr(),
+                  kPublicIp);
+        EXPECT_EQ(report.source, "配置DNS(198.51.100.2)");
+        ASSERT_EQ(report.failures.size(), static_cast<size_t>(1));
+        EXPECT_EQ(report.failures[0], "配置DNS(198.51.100.1)：direct fail");
+        ASSERT_TRUE(systemCallsSettled(fake, 1));
+    }
+
+    TEST(PeerDomainTest, AuthoritativeAnswerIsUsedWhenNoDnsConfigured) {
+        // 没有填 DNS：权威服务器的答案优先于系统解析器；两者不同时把系统的答案记下来备查
+        DomainResolver resolver;
+        resolver.system = [](const std::string &, const IPAddress::Family) {
+            return ip(kPublicIp); // 系统解析器的缓存：旧地址
+        };
+        resolver.authoritative = [](const std::string &, const IPAddress::Family,
+                                   const std::vector<std::string> &) {
+            return ip("203.0.113.30"); // 权威：新地址
+        };
+        DomainResolveReport report;
+        EXPECT_EQ(resolvePeerDomain("peer.test", DnsPrefer::PREFER_IPV4, DnsScope::PREFER_WAN, resolver, report).toIpStr(),
+                  "203.0.113.30");
+        EXPECT_EQ(report.source, "权威");
+        EXPECT_EQ(report.others, std::vector<std::string>({"系统=203.0.113.10"}));
+        EXPECT_TRUE(report.failures.empty());
+    }
+
+    TEST(PeerDomainTest, ConfiguredDnsFailureFallsBackToAuthoritative) {
+        FakeResolver fake;
+        fake.enableAuthoritative = true;
+        fake.directThrows = true;
+        fake.authoritativeAnswer = ip("203.0.113.30");
+        DomainResolver resolver = fake.make();
+        resolver.dnsServers = {"198.51.100.1"};
+        DomainResolveReport report;
+        EXPECT_EQ(resolvePeerDomain("peer.test", DnsPrefer::PREFER_IPV4, DnsScope::PREFER_WAN, resolver, report).toIpStr(),
+                  "203.0.113.30");
+        EXPECT_EQ(report.source, "权威");
+        ASSERT_EQ(report.failures.size(), static_cast<size_t>(1));
+        EXPECT_EQ(fake.authoritativeCalls.load(), 1);
+        ASSERT_TRUE(systemCallsSettled(fake, 1));
+    }
+
+    TEST(PeerDomainTest, SystemAnswerIsUsedWhenDirectSourcesAllFail) {
+        // 配置的 DNS 与权威都查不到（如纯内网域名）：退回系统解析器，行为与原先一致
+        FakeResolver fake;
+        fake.enableAuthoritative = true;
+        fake.directThrows = true;
+        fake.authoritativeThrows = true;
+        DomainResolver resolver = fake.make();
+        resolver.dnsServers = {"198.51.100.1"};
+        DomainResolveReport report;
+        EXPECT_EQ(resolvePeerDomain("peer.test", DnsPrefer::PREFER_IPV4, DnsScope::PREFER_WAN, resolver, report).toIpStr(),
+                  kPublicIp);
+        EXPECT_EQ(report.source, "系统");
+        ASSERT_EQ(report.failures.size(), static_cast<size_t>(2));
+        EXPECT_EQ(fake.systemCalls.load(), 1);
+    }
+
+    TEST(PeerDomainTest, AllSourcesFailingThrows) {
+        FakeResolver fake;
+        fake.enableAuthoritative = true;
+        fake.directThrows = true;
+        fake.authoritativeThrows = true;
+        fake.ipv4Throws = true;
+        fake.ipv6Throws = true;
+        DomainResolver resolver = fake.make();
+        resolver.dnsServers = {"198.51.100.1"};
+        DomainResolveReport report;
+        EXPECT_THROW(resolvePeerDomain("peer.test", DnsPrefer::PREFER_IPV4, DnsScope::PREFER_WAN, resolver, report),
+                     std::runtime_error);
+        EXPECT_EQ(fake.systemCalls.load(), 2); // IPv4、IPv6 各试一次
+    }
+
+    TEST(PeerDomainTest, AuthoritativeIsBootstrappedByConfiguredDnsThenPublicServers) {
+        // 发现权威服务器要查 NS：先问用户填的 DNS，再问公网 DNS
+        FakeResolver fake;
+        fake.enableAuthoritative = true;
+        DomainResolver resolver = fake.make();
+        resolver.dnsServers = {"198.51.100.1"};
+        resolvePeerDomain("peer.test", DnsPrefer::PREFER_IPV4, DnsScope::PREFER_WAN, resolver);
+        EXPECT_EQ(fake.authoritativeBootstraps, "198.51.100.1,223.5.5.5,119.29.29.29");
+        ASSERT_TRUE(systemCallsSettled(fake, 1));
+    }
+
+    TEST(PeerDomainTest, AddressFamilyPreferenceAppliesToDirectSources) {
+        // 偏好对直查来源同样生效：优先 IPv6 时先向权威要 IPv6，成功就不问 IPv4
+        FakeResolver fake;
+        fake.enableAuthoritative = true;
+        DomainResolver resolver = fake.make();
+        resolvePeerDomain("peer.test", DnsPrefer::PREFER_IPV6, DnsScope::PREFER_WAN, resolver);
+        EXPECT_TRUE(fake.called("authoritative:v6"));
+        EXPECT_FALSE(fake.called("authoritative:v4"));
+        EXPECT_EQ(fake.authoritativeCalls.load(), 1);
+        ASSERT_TRUE(systemCallsSettled(fake, 1)); // 系统解析器同样只要了 IPv6
+    }
+
+    TEST(PeerDomainTest, PrivateAnswerFromConfiguredDnsDependsOnScope) {
+        // 填写的 DNS 返回内网地址（路由器 NAT 回流的典型答案）：
+        // 优先广域网 → 改用公网 DNS 的地址；优先本地 → 保留它
+        FakeResolver fake;
+        DomainResolver resolver = fake.make();
+        resolver.dnsServers = {"198.51.100.1"};
+        fake.directAnswers = {{"198.51.100.1", ip("10.3.3.2")}};
+        DomainResolveReport report;
+        EXPECT_EQ(resolvePeerDomain("peer.test", DnsPrefer::PREFER_IPV4, DnsScope::PREFER_WAN, resolver, report).toIpStr(),
+                  kPublicIp);
+        EXPECT_EQ(report.source, "公网DNS(223.5.5.5)");
+        EXPECT_FALSE(report.note.empty());
+        bool recorded = false;
+        for (const auto &other: report.others) {
+            recorded = recorded || other == "配置DNS(198.51.100.1)=10.3.3.2";
+        }
+        EXPECT_TRUE(recorded);
+        ASSERT_TRUE(systemCallsSettled(fake, 1));
+
+        EXPECT_EQ(resolvePeerDomain("peer.test", DnsPrefer::PREFER_IPV4, DnsScope::PREFER_LOCAL, resolver, report).toIpStr(),
+                  "10.3.3.2");
+        EXPECT_EQ(report.source, "配置DNS(198.51.100.1)");
+        ASSERT_TRUE(systemCallsSettled(fake, 2));
+    }
+
+    TEST(PeerDomainTest, SlowSystemResolverDoesNotDelayDirectAnswer) {
+        // 系统解析器迟迟不回（隧道不通时经 VPN 的 DNS 就会这样）：直查一有结果就返回，不等它
+        const std::shared_ptr<std::atomic<int> > systemCalls = std::make_shared<std::atomic<int> >(0);
+        DomainResolver resolver;
+        resolver.system = [systemCalls](const std::string &, const IPAddress::Family) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(400));
+            systemCalls->fetch_add(1);
+            return ip(kPublicIp);
+        };
+        resolver.authoritative = [](const std::string &, const IPAddress::Family, const std::vector<std::string> &) {
+            return ip("203.0.113.30");
+        };
+        DomainResolveReport report;
+        const auto start = std::chrono::steady_clock::now();
+        EXPECT_EQ(resolvePeerDomain("peer.test", DnsPrefer::PREFER_IPV4, DnsScope::PREFER_WAN, resolver, report).toIpStr(),
+                  "203.0.113.30");
+        const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                   std::chrono::steady_clock::now() - start).count();
+        EXPECT_LT(elapsedMs, 300);
+        EXPECT_EQ(report.source, "权威");
     }
 
     // ================= 纯逻辑：触发策略 =================
@@ -818,5 +1050,23 @@ namespace {
         EXPECT_FALSE(pair.client.device->resolvePeerEndpoint(pair.pkS)); // 固定 IP 端点：无域名可解析
         PublicKey unknown{};
         EXPECT_FALSE(pair.client.device->resolvePeerEndpoint(unknown));
+    }
+
+    TEST_F(PeerDomainBehaviorTest, ConfiguredDnsServersAreQueriedBeforeSystemResolver) {
+        // PeerConfig::dnsServers 随端点交给核心：重解析时先向配置的 DNS 直查
+        pair.genKeys();
+        pair.initServer(Pair::passivePeer(pair.pkC));
+        PeerConfig peer = Pair::clientPeer(pair.pkS, pair.serverPort(), "peer.test");
+        peer.dnsServers = {"198.51.100.1"};
+        pair.initClient(peer);
+        pair.client.device->setDomainResolver(fake.make());
+        pair.run();
+        ASSERT_TRUE(waitUntil([&] { return pair.client.respRecv.load() > 0; }, 10000));
+
+        ASSERT_TRUE(pair.client.device->resolvePeerEndpoint(pair.pkS));
+        // 配置的 DNS 与系统解析器同时发出查询；系统解析在后台线程里跑，等它跑完再结束用例
+        ASSERT_TRUE(waitUntil([&] { return fake.directCalls.load() >= 1 && fake.systemCalls.load() >= 1; }, 8000));
+        // 答案仍是回环地址：隧道照常可用
+        ASSERT_TRUE(echoRequestReachesServer(pair, 3000));
     }
 } // namespace
