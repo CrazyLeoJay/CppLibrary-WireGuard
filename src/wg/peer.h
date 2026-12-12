@@ -405,6 +405,9 @@ namespace WireGuard {
 
         DnsScope getDnsScope() const { return config.dnsScope; }
 
+        /** 用户为这个域名填写的解析 DNS（按填写顺序）；没有填写时为空 */
+        const std::vector<std::string> &getDnsServers() const { return config.dnsServers; }
+
         /** 配置的端口：重解析恢复端点时与解析地址组合（漫游可能已把端口的值改掉） */
         uint16_t getConfiguredPort() const { return config.endpoint.port; }
 

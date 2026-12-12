@@ -14,25 +14,169 @@
  * limitations under the License.
  */
 
-/**
- * 域名端点维护（核心自愈）：生产环境的域名解析器
- *
- * 策略与触发判定见 tools/peer_domain.h。单独成文件是为了让头文件不依赖 wg_dns.h
- * （后者引入 conf_file.h），纯逻辑的单测不必链接配置文件解析。
- *
- * Created on 2026/11/28.
- * @author leojay`fu
- */
-
 #include "tools/peer_domain.h"
 
+#include <chrono>
+#include <condition_variable>
+#include <memory>
+#include <mutex>
+#include <stdexcept>
+#include <thread>
+#include <vector>
+
+#include "tools/dns_authority.h"
 #include "tools/wg_dns.h"
 
 namespace WireGuard {
     namespace Tools {
         namespace {
+            /** 等直查来源（配置的 DNS、权威服务器）出结果的最长时间；用完即视为该来源失败 */
+            constexpr auto kDirectSourceBudget = std::chrono::milliseconds(5000);
+
+            /** 直查已有结果后，最多再等系统解析这么久，只为把它的答案一并记进报告 */
+            constexpr auto kSystemGracePeriod = std::chrono::milliseconds(50);
+
             DNS::IPType toIpType(const IPAddress::Family family) {
                 return family == IPAddress::IPv4 ? DNS::IPV4 : DNS::IPV6;
+            }
+
+            // 三个来源的可调用对象都按值持有依赖：查询任务可能在后台线程里跑到调用方返回之后
+
+            /** 系统解析器 */
+            struct SystemLookup {
+                std::function<IPAddress(const std::string &domain, IPAddress::Family family)> query;
+
+                IPAddress operator()(const std::string &domain, const IPAddress::Family family) const {
+                    return query(domain, family);
+                }
+            };
+
+            /** 向一台指定的 DNS 服务器直查 */
+            struct DirectLookup {
+                std::function<IPAddress(const std::string &domain, IPAddress::Family family,
+                                        const std::string &dnsServer)>
+                    query;
+                std::string server;
+
+                IPAddress operator()(const std::string &domain, const IPAddress::Family family) const {
+                    return query(domain, family, server);
+                }
+            };
+
+            /** 向域名的权威服务器直查 */
+            struct AuthoritativeLookup {
+                std::function<IPAddress(const std::string &domain, IPAddress::Family family,
+                                        const std::vector<std::string> &bootstrapServers)>
+                    query;
+                std::vector<std::string> bootstrapServers;
+
+                IPAddress operator()(const std::string &domain, const IPAddress::Family family) const {
+                    return query(domain, family, bootstrapServers);
+                }
+            };
+
+            /** 按地址族偏好向一个来源查询：偏好决定尝试顺序，强制模式不回退 */
+            template <typename Source>
+            IPAddress resolveWithPrefer(const Source &source, const std::string &domain, const DnsPrefer prefer) {
+                switch (prefer) {
+                    case DnsPrefer::FORCE_IPV6:
+                        return source(domain, IPAddress::IPv6);
+                    case DnsPrefer::FORCE_IPV4:
+                        return source(domain, IPAddress::IPv4);
+                    case DnsPrefer::PREFER_IPV6:
+                        try {
+                            return source(domain, IPAddress::IPv6);
+                        } catch (const std::exception &) {
+                            return source(domain, IPAddress::IPv4);
+                        }
+                    case DnsPrefer::PREFER_IPV4:
+                    default:
+                        try {
+                            return source(domain, IPAddress::IPv4);
+                        } catch (const std::exception &) {
+                            return source(domain, IPAddress::IPv6);
+                        }
+                }
+            }
+
+            /** 一个来源的查询结果：工作线程写入，等待方可以限时等 */
+            class SourceResult {
+            public:
+                void succeed(const IPAddress &address) {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    address_ = address;
+                    ok_ = true;
+                    finish();
+                }
+
+                void fail(const std::string &error) {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    error_ = error;
+                    finish();
+                }
+
+                /** @return true=在 timeout 内跑完（成败见 isOk） */
+                bool waitFor(const std::chrono::milliseconds timeout) {
+                    std::unique_lock<std::mutex> lock(mutex_);
+                    return condition_.wait_for(lock, timeout, [this] { return done_; });
+                }
+
+                bool isDone() const {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    return done_;
+                }
+
+                bool isOk() const {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    return ok_;
+                }
+
+                IPAddress address() const {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    return address_;
+                }
+
+                std::string error() const {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    return error_;
+                }
+
+            private:
+                /** 持锁调用 */
+                void finish() {
+                    done_ = true;
+                    condition_.notify_all();
+                }
+
+                mutable std::mutex mutex_;
+                std::condition_variable condition_;
+                bool done_ = false;
+                bool ok_ = false;
+                IPAddress address_{};
+                std::string error_;
+            };
+
+            /**
+             * 在独立线程里执行查询，异常转成失败结果
+             * 线程不 join：没被等到结果的任务自己跑完即结束，所以查询必须自带依赖的副本
+             */
+            std::shared_ptr<SourceResult> runAsync(const std::function<IPAddress()> &query) {
+                const auto result = std::make_shared<SourceResult>();
+                const auto run = [result, query] {
+                    try {
+                        result->succeed(query());
+                    } catch (const std::exception &e) {
+                        result->fail(e.what());
+                    } catch (...) {
+                        result->fail("未知异常");
+                    }
+                };
+                try {
+                    std::thread(run).detach();
+                } catch (const std::exception &) {
+                    run(); // 起不了线程（资源耗尽）：就地执行，不因此让解析失败
+                }
+                return result;
             }
         } // namespace
 
@@ -46,7 +190,130 @@ namespace WireGuard {
                 return DNS::readDomainToIpFromDnsServer(domain, toIpType(family), dnsServer);
             };
             resolver.publicServers = {"223.5.5.5", "119.29.29.29"};
+            // 权威服务器列表按 zone 缓存，各 Peer 共用
+            resolver.authoritative = [](const std::string &domain, const IPAddress::Family family,
+                                        const std::vector<std::string> &bootstrapServers) {
+                return sharedAuthoritativeDns().resolve(domain, family, bootstrapServers);
+            };
             return resolver;
+        }
+
+        IPAddress resolvePeerDomain(const std::string &domain, const DnsPrefer prefer, const DnsScope scope,
+                                    const DomainResolver &resolver) {
+            DomainResolveReport report;
+            return resolvePeerDomain(domain, prefer, scope, resolver, report);
+        }
+
+        IPAddress resolvePeerDomain(const std::string &domain, const DnsPrefer prefer, const DnsScope scope,
+                                    const DomainResolver &resolver, DomainResolveReport &report) {
+            report = DomainResolveReport{};
+
+            // 发现权威服务器时的引导 DNS：先问用户填的，再问公网的
+            std::vector<std::string> bootstrapServers = resolver.dnsServers;
+            bootstrapServers.insert(bootstrapServers.end(), resolver.publicServers.begin(), resolver.publicServers.end());
+
+            // 直查来源按优先级排列：配置的 DNS 在前（按填写顺序），权威服务器在后
+            std::vector<std::string> names;
+            std::vector<std::shared_ptr<SourceResult> > results;
+            for (const auto &server: resolver.dnsServers) {
+                const DirectLookup lookup{resolver.direct, server};
+                results.push_back(runAsync([lookup, domain, prefer] { return resolveWithPrefer(lookup, domain, prefer); }));
+                names.push_back("配置DNS(" + server + ")");
+            }
+            if (resolver.authoritative) {
+                const AuthoritativeLookup lookup{resolver.authoritative, bootstrapServers};
+                results.push_back(runAsync([lookup, domain, prefer] { return resolveWithPrefer(lookup, domain, prefer); }));
+                names.push_back("权威");
+            }
+
+            // 系统解析器与直查来源同时开跑：直查都失败时它已经在查了，不必从头等。
+            // 没有直查来源时就在当前线程里查
+            std::shared_ptr<SourceResult> system;
+            if (!results.empty()) {
+                const SystemLookup lookup{resolver.system};
+                system = runAsync([lookup, domain, prefer] { return resolveWithPrefer(lookup, domain, prefer); });
+            }
+
+            // 等直查来源：都出结果，或者用完时间预算
+            const auto deadline = std::chrono::steady_clock::now() + kDirectSourceBudget;
+            for (const auto &result: results) {
+                if (result->isDone()) {
+                    continue;
+                }
+                const auto remaining =
+                    std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
+                if (remaining.count() <= 0) {
+                    break;
+                }
+                result->waitFor(remaining);
+            }
+
+            // 按优先级取第一个成功的来源，同时记下其余来源的答案
+            IPAddress address{};
+            bool resolved = false;
+            for (size_t i = 0; i < results.size(); ++i) {
+                const auto &result = results[i];
+                if (!result->isDone()) {
+                    report.failures.push_back(names[i] + "：超时");
+                } else if (!result->isOk()) {
+                    report.failures.push_back(names[i] + "：" + result->error());
+                } else if (!resolved) {
+                    address = result->address();
+                    report.source = names[i];
+                    resolved = true;
+                } else if (!(result->address() == address)) {
+                    report.others.push_back(names[i] + "=" + result->address().toIpStr());
+                }
+            }
+
+            if (!resolved) {
+                // 直查来源都没有结果：用系统解析器（它已经在后台查了）
+                if (system) {
+                    system->waitFor(std::chrono::hours(24));
+                    if (!system->isOk()) {
+                        throw std::runtime_error(system->error());
+                    }
+                    address = system->address();
+                } else {
+                    address = resolveWithPrefer(SystemLookup{resolver.system}, domain, prefer);
+                }
+                report.source = "系统";
+            } else {
+                // 直查已有结果。系统解析多半早就回来了（命中缓存只要几毫秒），最多再等一小会儿
+                // 把它的答案一起记下：两边不一致说明系统缓存停在旧地址，排查时正需要这条
+                system->waitFor(kSystemGracePeriod);
+                if (system->isOk() && !(system->address() == address)) {
+                    report.others.push_back("系统=" + system->address().toIpStr());
+                }
+            }
+
+            // 解析范围：结果为私网 IPv4 且"优先广域网"时改查公网 DNS，全部失败保留原结果
+            if (scope == DnsScope::PREFER_LOCAL || !isPrivateIpv4(address)) {
+                return address;
+            }
+            for (const auto &server: resolver.publicServers) {
+                try {
+                    const IPAddress publicAddress = resolver.direct(domain, IPAddress::IPv4, server);
+                    report.others.push_back(report.source + "=" + address.toIpStr());
+                    report.source = "公网DNS(" + server + ")";
+                    report.note = "解析结果为私网地址，已改用公网 DNS";
+                    return publicAddress;
+                } catch (const std::exception &) {
+                    // 该服务器查询失败（超时/无记录）：换下一台
+                }
+            }
+            report.note = "解析结果为私网地址，公网 DNS 也没有查到，保留该结果";
+            return address;
+        }
+
+        IPAddress resolvePeerDomainAuthoritative(const std::string &domain, const bool preferIpv6,
+                                                 const std::vector<std::string> &bootstrapServers) {
+            AuthoritativeDns &authority = sharedAuthoritativeDns();
+            const auto query = [&authority, &bootstrapServers](const std::string &name,
+                                                               const IPAddress::Family family) {
+                return authority.resolve(name, family, bootstrapServers);
+            };
+            return resolveWithPrefer(query, domain, preferIpv6 ? DnsPrefer::PREFER_IPV6 : DnsPrefer::PREFER_IPV4);
         }
     } // namespace Tools
 } // namespace WireGuard

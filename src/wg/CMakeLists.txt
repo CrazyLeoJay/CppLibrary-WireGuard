@@ -29,6 +29,10 @@ add_library(${PROJECT_NAME} STATIC
         tools/icmp_echo.cpp
         tools/peer_domain.h
         tools/peer_domain.cpp
+        tools/dns_authority.h
+        tools/dns_authority.cpp
+        tools/net_physical.h
+        tools/net_physical.cpp
         tools/socket/socket_tools.cpp
         tools/socket/socket_tools.h
         tools/wg_stream_log.cpp

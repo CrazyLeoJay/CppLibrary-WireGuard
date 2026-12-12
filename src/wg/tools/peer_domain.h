@@ -30,6 +30,13 @@
  * 域名是端点的权威来源：重解析时拿解析结果与**当前端点**（可能已经漫游）比较，
  * 不同就恢复为解析结果。
  *
+ * 【解析从哪里拿地址】系统解析器的缓存固定 600 秒，DDNS 域名换 IP 后读到的还是旧地址，
+ * 重解析多少次都一样。所以直查优先、系统解析垫底，三个来源同时发出查询：
+ *  1. 用户为这个端点填写的解析 DNS（PeerConfig::dnsServers，按填写顺序逐台）
+ *  2. 域名的权威服务器（见 tools/dns_authority.h）
+ *  3. 系统解析器
+ * 只看解析是否成功：排在前面的来源返回了地址就用它，它失败或超时才轮到下一个。
+ *
  * 触发判定是纯状态机（时钟由调用方传入），解析器由调用方注入，均便于单测。
  *
  * Created on 2026/11/28.
@@ -80,64 +87,68 @@ namespace WireGuard {
             /** 向指定 DNS 服务器直查；查询失败抛异常 */
             std::function<IPAddress(const std::string &domain, IPAddress::Family family,
                                     const std::string &dnsServer)> direct;
-            /** 解析范围为"优先广域网"且系统解析为私网地址时，依次直查的公网 DNS */
+            /** 解析范围为"优先广域网"且解析结果为私网 IPv4 时，依次直查的公网 DNS */
             std::vector<std::string> publicServers;
+            /**
+             * 向域名的权威服务器直查；查询失败抛异常。未设置表示这个来源不可用。
+             * 第三个参数是发现权威服务器时用来查 NS 记录的引导 DNS，依次尝试
+             */
+            std::function<IPAddress(const std::string &domain, IPAddress::Family family,
+                                    const std::vector<std::string> &bootstrapServers)> authoritative;
+            /** 用户为这个端点填写的解析 DNS，按填写顺序依次尝试；可以为空 */
+            std::vector<std::string> dnsServers;
         };
 
-        /** 生产环境的解析器：系统解析器 + 公网 DNS（阿里/腾讯）直查 */
+        /** 一次解析的来源信息（日志用） */
+        struct DomainResolveReport {
+            /** 采用的来源：配置DNS(地址)、权威、系统、公网DNS(地址) */
+            std::string source;
+            /** 其余来源给出的、与采用地址不同的答案 */
+            std::vector<std::string> others;
+            /** 没有给出结果的来源及原因 */
+            std::vector<std::string> failures;
+            /** 结果为私网地址而"优先广域网"时，改用公网 DNS 的说明 */
+            std::string note;
+        };
+
+        /** 生产环境的解析器：系统解析器 + 公网 DNS（阿里/腾讯）直查 + 权威直查 */
         DomainResolver makeSystemDomainResolver();
 
         /**
-         * 按偏好与范围解析域名（与宿主侧 dnsResolveByMode 同一套策略）
+         * 按偏好与范围解析对端域名
          *
-         * 偏好决定地址族的尝试顺序；范围只在结果为私网 IPv4 且"优先广域网"时生效：
-         * 依次向公网 DNS 直查 A 记录，全部失败则保留系统解析结果。
+         * 三个来源同时查询，按"配置的 DNS、权威服务器、系统解析器"的顺序取第一个成功者
+         * （详见文件头）。直查来源超过约 5 秒没有结果视为失败。
+         *
+         * 偏好决定每个来源内部地址族的尝试顺序；范围只在结果为私网 IPv4 且"优先广域网"时生效：
+         * 依次向公网 DNS 直查 A 记录，全部失败则保留原结果。
          *
          * @param domain 域名
          * @param prefer 地址族偏好
          * @param scope 解析范围
          * @param resolver 解析器
          * @return 解析出的地址
-         * @throws 解析失败（各路均失败）时抛出异常
+         * @throws 解析失败（各来源均失败）时抛出异常
          */
-        inline IPAddress resolvePeerDomain(const std::string &domain, const DnsPrefer prefer, const DnsScope scope,
-                                           const DomainResolver &resolver) {
-            IPAddress ip{};
-            switch (prefer) {
-                case DnsPrefer::FORCE_IPV6:
-                    ip = resolver.system(domain, IPAddress::IPv6);
-                    break;
-                case DnsPrefer::FORCE_IPV4:
-                    ip = resolver.system(domain, IPAddress::IPv4);
-                    break;
-                case DnsPrefer::PREFER_IPV6:
-                    try {
-                        ip = resolver.system(domain, IPAddress::IPv6);
-                    } catch (const std::exception &) {
-                        ip = resolver.system(domain, IPAddress::IPv4);
-                    }
-                    break;
-                case DnsPrefer::PREFER_IPV4:
-                default:
-                    try {
-                        ip = resolver.system(domain, IPAddress::IPv4);
-                    } catch (const std::exception &) {
-                        ip = resolver.system(domain, IPAddress::IPv6);
-                    }
-                    break;
-            }
-            if (scope == DnsScope::PREFER_LOCAL || !isPrivateIpv4(ip)) {
-                return ip;
-            }
-            for (const auto &server: resolver.publicServers) {
-                try {
-                    return resolver.direct(domain, IPAddress::IPv4, server);
-                } catch (const std::exception &) {
-                    // 该服务器查询失败（超时/无记录）：换下一台
-                }
-            }
-            return ip;
-        }
+        IPAddress resolvePeerDomain(const std::string &domain, const DnsPrefer prefer, const DnsScope scope,
+                                    const DomainResolver &resolver);
+
+        /** 同上，并给出本次采用了哪个来源、其他来源的答案（日志用） */
+        IPAddress resolvePeerDomain(const std::string &domain, const DnsPrefer prefer, const DnsScope scope,
+                                    const DomainResolver &resolver, DomainResolveReport &report);
+
+        /**
+         * 只向域名的权威服务器查询，不经过任何递归 DNS 与系统解析器
+         * 「解析测试」用：与系统解析的结果并排展示，一眼看出是不是缓存滞后
+         *
+         * @param domain 域名
+         * @param preferIpv6 true=先要 IPv6、要不到再要 IPv4；false=先要 IPv4
+         * @param bootstrapServers 发现权威服务器时用来查 NS 记录的 DNS，依次尝试
+         * @return 权威服务器给出的地址
+         * @throws 没有权威服务器、域名不存在、没有地址时抛出异常
+         */
+        IPAddress resolvePeerDomainAuthoritative(const std::string &domain, bool preferIpv6,
+                                                 const std::vector<std::string> &bootstrapServers);
 
         /**
          * 域名重解析的触发策略（纯状态机，时钟由调用方传入）

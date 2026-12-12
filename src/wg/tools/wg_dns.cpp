@@ -23,13 +23,19 @@
  */
 
 #include "wg_dns.h"
-#include <stdexcept>
-#include <cstring>
+#include <algorithm>
+#include <cctype>
+#include <cerrno>
 #include <chrono>
+#include <cstring>
+#include <poll.h>
+#include <random>
+#include <stdexcept>
 #include <vector>
 
 #include "entity.h"
 #include "WGException.h"
+#include "tools/net_physical.h"
 
 #ifdef _WIN32
 #include <ws2tcpip.h>
@@ -44,34 +50,159 @@
 namespace WireGuard {
     namespace DNS {
         namespace {
+            constexpr size_t kDnsHeaderSize = 12;
+
+            /** 一次查询的总等待时间：前 2 秒无应答重发一次，再等 2 秒 */
+            constexpr int kQueryTimeoutMs = 4000;
+
+            /** 读取报文里的大端 16 位数；越界返回 0 */
+            uint16_t readUint16(const std::vector<uint8_t> &buf, const size_t off) {
+                if (off + 2 > buf.size()) {
+                    return 0;
+                }
+                return static_cast<uint16_t>((buf[off] << 8) | buf[off + 1]);
+            }
+
+            /** 读取报文里的大端 32 位数；越界返回 0 */
+            uint32_t readUint32(const std::vector<uint8_t> &buf, const size_t off) {
+                if (off + 4 > buf.size()) {
+                    return 0;
+                }
+                return (static_cast<uint32_t>(buf[off]) << 24) | (static_cast<uint32_t>(buf[off + 1]) << 16) |
+                       (static_cast<uint32_t>(buf[off + 2]) << 8) | static_cast<uint32_t>(buf[off + 3]);
+            }
+
             /**
-             * 跳过RR中的Name字段：标签长度前缀逐段跳过；
-             * 压缩指针（高两位为11）固定占2字节
+             * 读取报文里的域名（支持压缩指针）
+             *
+             * @param buf 报文
+             * @param off 入参是域名字段的起始位置，出参是域名字段之后的位置（跟过指针时是指针之后）
+             * @param out 读到的域名：小写、不带结尾点
+             * @return false=报文残缺，或压缩指针成环/指向后面
              */
-            bool skipDnsName(const std::vector<uint8_t> &buf, size_t &off) {
-                while (off < buf.size()) {
-                    const uint8_t len = buf[off];
+            bool readDnsName(const std::vector<uint8_t> &buf, size_t &off, std::string &out) {
+                out.clear();
+                size_t pos = off;
+                size_t end = 0; // 域名字段在原报文里占到的末尾；只在跟过指针时才需要
+                int jumps = 0;
+                for (int labels = 0; labels < 128; ++labels) {
+                    if (pos >= buf.size()) {
+                        return false;
+                    }
+                    const uint8_t len = buf[pos];
                     if (len == 0) {
-                        off += 1;
+                        off = end == 0 ? pos + 1 : end;
                         return true;
                     }
-                    if ((len & 0xC0) != 0) {
-                        if (off + 2 > buf.size()) {
+                    if ((len & 0xC0) == 0xC0) {
+                        if (pos + 2 > buf.size()) {
                             return false;
                         }
-                        off += 2;
-                        return true;
+                        const size_t target = (static_cast<size_t>(len & 0x3F) << 8) | buf[pos + 1];
+                        if (end == 0) {
+                            end = pos + 2;
+                        }
+                        // 只允许向前跳：向后跳或跳数过多只会出现在畸形报文里
+                        if (++jumps > 32 || target >= pos) {
+                            return false;
+                        }
+                        pos = target;
+                        continue;
                     }
-                    off += len + 1;
+                    if ((len & 0xC0) != 0) {
+                        return false; // 0x40/0x80 开头的标签不在 RFC1035 范围内
+                    }
+                    if (pos + 1 + len > buf.size()) {
+                        return false;
+                    }
+                    if (!out.empty()) {
+                        out += '.';
+                    }
+                    for (uint8_t i = 0; i < len; ++i) {
+                        out += static_cast<char>(std::tolower(static_cast<unsigned char>(buf[pos + 1 + i])));
+                    }
+                    pos += 1 + len;
                 }
                 return false;
             }
-        } // namespace
-    } // DNS
-} // WireGuard
 
-namespace WireGuard {
-    namespace DNS {
+            /**
+             * 读一条资源记录
+             * @param off 入参是记录的起始位置，出参是记录之后的位置
+             * @return false=报文残缺
+             */
+            bool readDnsRecord(const std::vector<uint8_t> &buf, size_t &off, DnsRecord &record) {
+                if (!readDnsName(buf, off, record.name)) {
+                    return false;
+                }
+                if (off + 10 > buf.size()) {
+                    return false;
+                }
+                record.type = readUint16(buf, off);
+                record.klass = readUint16(buf, off + 2);
+                record.ttl = readUint32(buf, off + 4);
+                const uint16_t rdLength = readUint16(buf, off + 8);
+                off += 10; // TYPE(2) CLASS(2) TTL(4) RDLENGTH(2)
+                if (off + rdLength > buf.size()) {
+                    return false;
+                }
+                const size_t rdata = off;
+                off += rdLength;
+                switch (record.type) {
+                    case static_cast<uint16_t>(RecordType::A):
+                        if (rdLength == 4) {
+                            record.address.family = IPAddress::IPv4;
+                            record.hasAddress = true;
+                            // 网络字节序，与 sin_addr 一致
+                            memcpy(&record.address.ip.ipv4, &buf[rdata], 4);
+                        }
+                        break;
+                    case static_cast<uint16_t>(RecordType::AAAA):
+                        if (rdLength == 16) {
+                            record.address.family = IPAddress::IPv6;
+                            record.hasAddress = true;
+                            memcpy(record.address.ip.ipv6, &buf[rdata], 16);
+                        }
+                        break;
+                    case static_cast<uint16_t>(RecordType::NS):
+                    case static_cast<uint16_t>(RecordType::CNAME): {
+                        // 目标名读不出来不影响其余记录：留空即可
+                        size_t targetOff = rdata;
+                        readDnsName(buf, targetOff, record.target);
+                        break;
+                    }
+                    default:
+                        break;
+                }
+                return true;
+            }
+
+            /** 本次查询的事务ID：随机取值，不用可预测的计数 */
+            uint16_t newQueryId() {
+                return static_cast<uint16_t>(std::random_device{}());
+            }
+
+            /** 作用域守卫：离开作用域时关闭 fd */
+            struct FdCloser {
+                int fd;
+                ~FdCloser() {
+                    if (fd >= 0) {
+                        ::close(fd);
+                    }
+                }
+            };
+
+            /** 作用域守卫：离开作用域时释放 addrinfo */
+            struct AddrInfoReleaser {
+                addrinfo *info;
+                ~AddrInfoReleaser() {
+                    if (info != nullptr) {
+                        freeaddrinfo(info);
+                    }
+                }
+            };
+        } // namespace
+
         IPAddress readDomainToIp(const std::string &domain, const IPType &type) {
             addrinfo hints{};
             addrinfo *result = nullptr;
@@ -185,13 +316,14 @@ namespace WireGuard {
             return addresses;
         }
 
-        std::vector<uint8_t> buildDnsQuery(const uint16_t queryId, const std::string &domain, const uint16_t qtype) {
+        std::vector<uint8_t> buildDnsQuery(const uint16_t queryId, const std::string &domain, const uint16_t qtype,
+                                           const bool recursionDesired) {
             std::vector<uint8_t> query;
             query.reserve(12 + domain.size() + 2 + 4 + 4);
-            // Header：ID，FLAGS(RD=1)，QDCOUNT=1，ANCOUNT/NSCOUNT/ARCOUNT=0
+            // Header：ID，FLAGS(RD 按参数)，QDCOUNT=1，ANCOUNT/NSCOUNT/ARCOUNT=0
             query.push_back(static_cast<uint8_t>(queryId >> 8));
             query.push_back(static_cast<uint8_t>(queryId & 0xFF));
-            query.push_back(0x01);
+            query.push_back(recursionDesired ? 0x01 : 0x00);
             query.push_back(0x00);
             query.push_back(0x00);
             query.push_back(0x01);
@@ -223,109 +355,160 @@ namespace WireGuard {
             return query;
         }
 
-        bool parseDnsResponse(const std::vector<uint8_t> &response, const uint16_t queryId, const uint16_t qtype,
-                              IPAddress &out) {
-            if (response.size() < 12) {
+        bool parseDnsMessage(const std::vector<uint8_t> &response, const uint16_t queryId, DnsMessage &out) {
+            if (response.size() < kDnsHeaderSize || readUint16(response, 0) != queryId) {
                 return false;
             }
-            const auto rd16 = [&response](const size_t off) -> uint16_t {
-                if (off + 2 > response.size()) {
-                    return 0;
-                }
-                return static_cast<uint16_t>((response[off] << 8) | response[off + 1]);
-            };
-            if (rd16(0) != queryId) {
-                return false; // 事务ID不匹配
+            const uint16_t flags = readUint16(response, 2);
+            out = DnsMessage{};
+            out.isResponse = (flags & 0x8000) != 0;
+            if (!out.isResponse) {
+                return false;
             }
-            if ((rd16(2) & 0x8000) == 0) {
-                return false; // QR=0，不是响应
-            }
-            if ((rd16(2) & 0x000F) != 0) {
-                return false; // RCODE非0（NXDOMAIN等）
-            }
-            const uint16_t qdCount = rd16(4);
-            const uint16_t anCount = rd16(6);
+            out.authoritativeAnswer = (flags & 0x0400) != 0;
+            out.truncation = (flags & 0x0200) != 0;
+            out.rcode = static_cast<uint8_t>(flags & 0x000F);
 
-            size_t off = 12;
-            // 跳过Question段
-            for (uint16_t q = 0; q < qdCount; ++q) {
-                if (!skipDnsName(response, off)) {
+            const uint16_t questionCount = readUint16(response, 4);
+            size_t off = kDnsHeaderSize;
+            std::string questionName;
+            for (uint16_t q = 0; q < questionCount; ++q) {
+                if (!readDnsName(response, off, questionName) || off + 4 > response.size()) {
                     return false;
                 }
                 off += 4; // QTYPE + QCLASS
             }
-            // 遍历Answer记录，取第一条匹配qtype的
-            for (uint16_t a = 0; a < anCount; ++a) {
-                if (!skipDnsName(response, off)) {
-                    return false;
+
+            std::vector<DnsRecord> *const sections[] = {&out.answers, &out.authority, &out.additional};
+            for (size_t section = 0; section < 3; ++section) {
+                const uint16_t count = readUint16(response, 6 + section * 2);
+                for (uint16_t i = 0; i < count; ++i) {
+                    DnsRecord record{};
+                    if (!readDnsRecord(response, off, record)) {
+                        return false;
+                    }
+                    sections[section]->push_back(record);
                 }
-                if (off + 10 > response.size()) {
-                    return false;
-                }
-                const uint16_t type = rd16(off);
-                const uint16_t rdLength = rd16(off + 8);
-                off += 10; // TYPE(2) CLASS(2) TTL(4) RDLENGTH(2)
-                if (off + rdLength > response.size()) {
-                    return false;
-                }
-                if (type == qtype && qtype == 1 && rdLength == 4) {
-                    out.family = IPAddress::IPv4;
-                    memcpy(&out.ip.ipv4, &response[off], 4); // 网络字节序，与sin_addr一致
+            }
+            return true;
+        }
+
+        bool parseDnsResponse(const std::vector<uint8_t> &response, const uint16_t queryId, const uint16_t qtype,
+                              IPAddress &out) {
+            DnsMessage message{};
+            if (!parseDnsMessage(response, queryId, message) || message.rcode != 0) {
+                return false; // 事务ID不匹配 / 不是响应 / RCODE非0（NXDOMAIN等）
+            }
+            for (const auto &record: message.answers) {
+                if (record.type == qtype && record.hasAddress) {
+                    out = record.address;
                     return true;
                 }
-                if (type == qtype && qtype == 28 && rdLength == 16) {
-                    out.family = IPAddress::IPv6;
-                    memcpy(out.ip.ipv6, &response[off], 16);
-                    return true;
-                }
-                off += rdLength; // CNAME等其他记录，继续找下一条
             }
             return false;
+        }
+
+        DnsMessage queryDnsServer(const std::string &server, const std::string &name, const uint16_t qtype,
+                                  const bool recursionDesired, const int timeoutMs) {
+            addrinfo hints{};
+            hints.ai_family = AF_UNSPEC; // 服务器地址可以是 IPv4 或 IPv6
+            hints.ai_socktype = SOCK_DGRAM;
+            addrinfo *serverAddr = nullptr;
+            if (getaddrinfo(server.c_str(), "53", &hints, &serverAddr) != 0 || serverAddr == nullptr) {
+                throw WGException("DNS服务器地址解析失败: %s", server.c_str());
+            }
+            const AddrInfoReleaser addrReleaser{serverAddr};
+
+            const int fd = socket(serverAddr->ai_family, SOCK_DGRAM, serverAddr->ai_protocol);
+            if (fd < 0) {
+                throw WGException("创建DNS socket失败: errno=%d", errno);
+            }
+            const FdCloser fdCloser{fd};
+
+            // VPN 已起时默认路由指向隧道：把查询绑到物理网络，隧道不通时也发得出去。
+            // 绑不上（平台不支持/没有可用网络）就按默认路由发
+            Tools::bindToPhysicalNetwork(fd);
+            // 先 connect：内核只放行来自这台服务器的应答
+            if (connect(fd, serverAddr->ai_addr, serverAddr->ai_addrlen) < 0) {
+                throw WGException("连接DNS服务器%s失败: errno=%d", server.c_str(), errno);
+            }
+
+            const uint16_t queryId = newQueryId();
+            const std::vector<uint8_t> query = buildDnsQuery(queryId, name, qtype, recursionDesired);
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+            // 第二次发送的时刻：窗口过半仍无应答就重发一次，防单包丢失
+            const auto resendAt = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs) / 2;
+            uint8_t buffer[4096];
+            DnsMessage message{};
+            bool answered = false;
+            for (int attempt = 0; attempt < 2 && !answered; ++attempt) {
+                if (::send(fd, query.data(), query.size(), 0) != static_cast<ssize_t>(query.size())) {
+                    throw WGException("向DNS服务器%s发送查询失败: errno=%d", server.c_str(), errno);
+                }
+                const auto waitUntil = attempt == 0 ? resendAt : deadline;
+                while (!answered) {
+                    const auto now = std::chrono::steady_clock::now();
+                    if (now >= waitUntil) {
+                        break;
+                    }
+                    const long waitMs = std::chrono::duration_cast<std::chrono::milliseconds>(waitUntil - now).count();
+                    pollfd pollFd{fd, POLLIN, 0};
+                    const int ready = poll(&pollFd, 1, static_cast<int>(std::max(waitMs, 1L)));
+                    if (ready < 0) {
+                        if (errno == EINTR) {
+                            continue;
+                        }
+                        throw WGException("等待DNS服务器%s应答失败: errno=%d", server.c_str(), errno);
+                    }
+                    if (ready == 0) {
+                        continue;
+                    }
+                    const auto n = recv(fd, buffer, sizeof(buffer), 0);
+                    if (n < 0) {
+                        if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) {
+                            continue;
+                        }
+                        throw WGException("DNS服务器%s不可达: errno=%d", server.c_str(), errno);
+                    }
+                    if (n <= 0) {
+                        continue;
+                    }
+                    // 不是本次查询的应答（ID 不符）就继续等
+                    if (!parseDnsMessage(std::vector<uint8_t>(buffer, buffer + n), queryId, message)) {
+                        continue;
+                    }
+                    if (message.truncation) {
+                        throw WGException("DNS服务器%s的应答被截断", server.c_str());
+                    }
+                    answered = true;
+                }
+            }
+            if (!answered) {
+                throw WGException("DNS服务器%s应答超时", server.c_str());
+            }
+            return message;
         }
 
         IPAddress readDomainToIpFromDnsServer(const std::string &domain, const IPType &type,
                                               const std::string &dnsServer) {
             const uint16_t qtype = (type == IPV4) ? 1 : 28;
-            const auto queryId = static_cast<uint16_t>(
-                std::chrono::steady_clock::now().time_since_epoch().count() & 0xFFFF);
-            const std::vector<uint8_t> query = buildDnsQuery(queryId, domain, qtype);
-
-            addrinfo hints{};
-            hints.ai_family = AF_INET; // DNS服务器地址按IPv4处理
-            hints.ai_socktype = SOCK_DGRAM;
-            addrinfo *serverAddr = nullptr;
-            if (getaddrinfo(dnsServer.c_str(), "53", &hints, &serverAddr) != 0 || serverAddr == nullptr) {
-                throw WGException("DNS服务器地址解析失败: %s", dnsServer.c_str());
+            const char *recordName = type == IPV4 ? "A" : "AAAA";
+            DnsMessage message{};
+            try {
+                message = queryDnsServer(dnsServer, domain, qtype, true, kQueryTimeoutMs);
+            } catch (const std::exception &e) {
+                throw WGException("DNS服务器%s未返回%s记录（%s）", dnsServer.c_str(), recordName, e.what());
             }
-
-            IPAddress out{};
-            bool got = false;
-            const int fd = socket(AF_INET, SOCK_DGRAM, 0);
-            if (fd >= 0) {
-                timeval tv{};
-                tv.tv_sec = 2; // 单次等待2秒
-                tv.tv_usec = 0;
-                setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-                // 重试一次，防单包丢失
-                for (int attempt = 0; attempt < 2 && !got; ++attempt) {
-                    if (sendto(fd, query.data(), static_cast<size_t>(query.size()), 0,
-                               serverAddr->ai_addr, serverAddr->ai_addrlen) ==
-                        static_cast<ssize_t>(query.size())) {
-                        uint8_t resp[1500];
-                        const ssize_t n = recv(fd, resp, sizeof(resp), 0);
-                        if (n > 12) {
-                            const std::vector<uint8_t> respVec(resp, resp + n);
-                            got = parseDnsResponse(respVec, queryId, qtype, out);
-                        }
-                    }
+            if (message.rcode != 0) {
+                throw WGException("DNS服务器%s未返回%s记录（RCODE=%u）", dnsServer.c_str(), recordName,
+                                  static_cast<unsigned>(message.rcode));
+            }
+            for (const auto &record: message.answers) {
+                if (record.type == qtype && record.hasAddress) {
+                    return record.address;
                 }
-                ::close(fd);
             }
-            freeaddrinfo(serverAddr);
-            if (!got) {
-                throw WGException("DNS服务器%s未返回%s记录", dnsServer.c_str(), type == IPV4 ? "A" : "AAAA");
-            }
-            return out;
+            throw WGException("DNS服务器%s未返回%s记录", dnsServer.c_str(), recordName);
         }
     }
 } // WireGuardTools
