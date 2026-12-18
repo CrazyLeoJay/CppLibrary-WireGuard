@@ -355,6 +355,18 @@ TEST(DNS, parseDnsResponseRequiresSuccessRcode) {
     EXPECT_FALSE(WireGuard::DNS::parseDnsResponse(odd, 0x0004, 1, out));
 }
 
+// ===== 真实网络：DNS 服务器填域名（依赖外网） =====
+
+TEST(DNS, LiveQueryAcceptsHostnameServer) {
+    // 解析 DNS 可以填域名：先经系统解析器得到它的地址（常见的是 IPv4、IPv6 各一个），再逐个地址尝试
+    const WireGuard::DNS::DnsMessage message =
+        WireGuard::DNS::queryDnsServer("example.com", 1, "dns.alidns.com", true, 4000);
+    EXPECT_EQ(message.rcode, 0);
+    EXPECT_FALSE(firstAddressText(message, 1).empty());
+    // 域名本身解析不出来：直接报错
+    EXPECT_THROW(WireGuard::DNS::queryDnsServer("example.com", 1, "no-such-dns.invalid", true, 4000), std::exception);
+}
+
 // ===== 权威服务器所在 zone 的推导 =====
 
 TEST(DnsAuthority, ZoneCandidatesWalkUpToTheRegistrableZone) {
@@ -383,7 +395,7 @@ TEST(DnsAuthority, LiveAuthoritativeAnswerIsOneOfThePublicRecords) {
         WireGuard::Tools::sharedAuthoritativeDns().resolve("example.com", WireGuard::IPAddress::IPv4,
                                                            {"223.5.5.5", "119.29.29.29"});
     const WireGuard::DNS::DnsMessage recursive =
-        WireGuard::DNS::queryDnsServer("223.5.5.5", "example.com", 1, true, 4000);
+        WireGuard::DNS::queryDnsServer("example.com", 1, "223.5.5.5", true, 4000);
     EXPECT_EQ(authoritative.family, WireGuard::IPAddress::IPv4);
     bool listed = false;
     for (const auto &record: recursive.answers) {
