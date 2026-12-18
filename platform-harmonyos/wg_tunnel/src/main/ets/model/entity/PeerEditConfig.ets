@@ -169,12 +169,12 @@ export default class PeerEditConfig {
     }
     try {
       // 三路并行：本地（系统DNS，全部记录）、权威（直接问域名的权威服务器）、
-      // 采用（连接时实际使用的解析流程：填写的解析 DNS → 权威 → 系统解析）
+      // 采用（连接时实际使用的解析流程：填写的解析 DNS → 权威 → 系统解析，按所选解析范围）
       const dnsServers = parseResolveDnsServers(this.resolveDnsServers);
       const settled = await Promise.allSettled([
         systemDnsResolveAll(host, wantIpv6ByMode(this.dnsMode)),
         resolveAuthoritative(host, this.dnsMode, dnsServers),
-        dnsResolveByMode(host, this.dnsMode, DnsScope.PREFER_WAN, dnsServers),
+        dnsResolveByMode(host, this.dnsMode, this.dnsScope, dnsServers),
       ]);
       const local: string = settledListValue(settled[0], '解析失败');
       const authoritative: string = settledValue(settled[1], '解析失败');

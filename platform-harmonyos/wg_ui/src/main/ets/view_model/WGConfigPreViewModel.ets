@@ -228,15 +228,16 @@ export default class WGConfigPreViewModel {
       context.getPromptAction().showToast({ message: "对端地址不是域名，无需DNS解析" });
       return;
     }
+    // 三路并行：本地（系统DNS，全部记录）、权威（直接问域名的权威服务器）、
+    // 采用（连接时实际使用的解析流程：填写的解析 DNS → 权威 → 系统解析，按该 Peer 的解析范围）
     const mode = getDnsMode(peer.endpoint);
+    const scope = getDnsScope(peer.endpoint);
     const dnsServers = getResolveDnsServers(peer.endpoint);
     try {
-      // 三路并行：本地（系统DNS，全部记录）、权威（直接问域名的权威服务器）、
-      // 采用（连接时实际使用的解析流程：填写的解析 DNS → 权威 → 系统解析）
       const settled = await Promise.allSettled([
         systemDnsResolveAll(peer.endpoint.ipStrOrDomain, wantIpv6ByMode(mode)),
         resolveAuthoritative(peer.endpoint.ipStrOrDomain, mode, dnsServers),
-        dnsResolveByMode(peer.endpoint.ipStrOrDomain, mode, DnsScope.PREFER_WAN, dnsServers),
+        dnsResolveByMode(peer.endpoint.ipStrOrDomain, mode, scope, dnsServers),
       ]);
       const local: string = settledListValue(settled[0], '解析失败');
       const authoritative: string = settledValue(settled[1], '解析失败');
