@@ -53,7 +53,7 @@ namespace WireGuard {
 
             /** 去掉 toIpStr() 给 IPv6 加的方括号：服务器地址要能直接交给 getaddrinfo */
             std::string serverText(const IPAddress &address) {
-                const std::string text = address.toIpStr();
+                std::string text = address.toIpStr();
                 if (text.size() > 2 && text.front() == '[' && text.back() == ']') {
                     return text.substr(1, text.size() - 2);
                 }
@@ -117,7 +117,7 @@ namespace WireGuard {
                         return false;
                     }
                     try {
-                        out = DNS::queryDnsServer(server, name, qtype, true, std::min(remaining, kStepTimeoutMs));
+                        out = DNS::queryDnsServer(name, qtype, server, true, std::min(remaining, kStepTimeoutMs));
                         return true;
                     } catch (const std::exception &e) {
                         LOG_INFO("向 %{public}s 查 %{public}s 的 %{public}s 记录失败：%{public}s", server.c_str(),
@@ -228,7 +228,7 @@ namespace WireGuard {
                 }
                 DNS::DnsMessage answer{};
                 try {
-                    answer = DNS::queryDnsServer(serverText(server), domain, qtype, false,
+                    answer = DNS::queryDnsServer(domain, qtype, serverText(server), false,
                                                  std::min(remaining, kStepTimeoutMs));
                 } catch (const std::exception &e) {
                     lastError = e.what();

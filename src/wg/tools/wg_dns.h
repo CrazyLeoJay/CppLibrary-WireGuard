@@ -50,7 +50,7 @@ namespace WireGuard {
         IPAddress readDomainToIpPreferIpv4(const std::string &domain);
 
         /** 记录类型：A=1、NS=2、CNAME=5、AAAA=28 */
-        enum class RecordType : uint16_t {
+        enum class RecordType : uint8_t {
             A = 1,
             NS = 2,
             CNAME = 5,
@@ -121,14 +121,15 @@ namespace WireGuard {
          * 查询用的socket绑定到物理网络：VPN已起时默认路由指向隧道，不绑定的话隧道不通时查询发不出去。
          * 超时窗口内重发一次，防单包丢失。
          *
-         * @param server DNS服务器地址（IPv4或IPv6）
          * @param name 待查询的域名
          * @param qtype 查询类型：1=A 2=NS 28=AAAA
+         * @param server DNS 服务器：IPv4/IPv6 地址或域名。域名由系统解析器转成地址，可能得到多个，
+         *              逐个尝试（时间预算按个数均分）
          * @param recursionDesired 是否请求对方递归
          * @param timeoutMs 总等待时间（毫秒）
-         * @throws 地址无效、超时、发送失败、应答被截断抛出异常
+         * @throws 地址无效、全部地址都不应答、发送失败、应答被截断抛出异常
          */
-        DnsMessage queryDnsServer(const std::string &server, const std::string &name, uint16_t qtype,
+        DnsMessage queryDnsServer(const std::string &name, uint16_t qtype, const std::string &server,
                                   bool recursionDesired, int timeoutMs);
 
         /**
@@ -139,7 +140,7 @@ namespace WireGuard {
          *
          * @param domain 待解析域名
          * @param type IPV4/IPV6
-         * @param dnsServer DNS服务器地址（如 223.5.5.5，可以是IPv6）
+         * @param dnsServer DNS服务器地址（如 223.5.5.5，可以是IPv6，也可以是域名如 dns.alidns.com）
          * @throws 解析失败或网络超时抛出异常
          */
         IPAddress readDomainToIpFromDnsServer(const std::string &domain, const IPType &type,

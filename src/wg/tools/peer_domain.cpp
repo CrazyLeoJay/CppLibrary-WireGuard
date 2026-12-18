@@ -234,6 +234,35 @@ namespace WireGuard {
                 system = runAsync([lookup, domain, prefer] { return resolveWithPrefer(lookup, domain, prefer); });
             }
 
+            /** 把已经出结果的直查来源记进报告：失败的记入 failures，与采用地址不同的记入 others */
+            const auto recordDirectAnswers = [&names, &results, &report](const IPAddress &chosen, const bool chosenYet) {
+                for (size_t i = 0; i < results.size(); ++i) {
+                    if (!results[i]->isDone()) {
+                        continue;
+                    }
+                    if (!results[i]->isOk()) {
+                        report.failures.push_back(names[i] + "：" + results[i]->error());
+                    } else if (chosenYet && !(results[i]->address() == chosen)) {
+                        report.others.push_back(names[i] + "=" + results[i]->address().toIpStr());
+                    }
+                }
+            };
+
+            // "优先本地"：系统（本地）解析的结果排最前，与直查来源加入之前的行为一致——
+            // 在家时路由器 DNS 对自家域名返回内网地址，选这个范围的用户要的就是它。
+            // 系统解析失败时再按顺序退到直查来源
+            if (scope == DnsScope::PREFER_LOCAL && system) {
+                system->waitFor(std::chrono::hours(24));
+                if (system->isOk()) {
+                    // 本地结果已到手，不等直查来源跑完；已经回来的记下备查
+                    recordDirectAnswers(system->address(), true);
+                    report.source = "系统";
+                    report.note = "优先本地：采用系统解析结果，不等直查来源";
+                    return system->address();
+                }
+                report.failures.push_back("系统：" + system->error());
+            }
+
             // 等直查来源：都出结果，或者用完时间预算
             const auto deadline = std::chrono::steady_clock::now() + kDirectSourceBudget;
             for (const auto &result: results) {
@@ -248,7 +277,7 @@ namespace WireGuard {
                 result->waitFor(remaining);
             }
 
-            // 按优先级取第一个成功的来源，同时记下其余来源的答案
+            // 按优先级取第一个成功的直查来源，同时记下其余来源的答案
             IPAddress address{};
             bool resolved = false;
             for (size_t i = 0; i < results.size(); ++i) {
@@ -267,7 +296,7 @@ namespace WireGuard {
             }
 
             if (!resolved) {
-                // 直查来源都没有结果：用系统解析器（它已经在后台查了）
+                // 直查来源都没有结果：用系统解析器（它已经在后台查了；"优先本地"时它已经失败过）
                 if (system) {
                     system->waitFor(std::chrono::hours(24));
                     if (!system->isOk()) {
@@ -278,7 +307,7 @@ namespace WireGuard {
                     address = resolveWithPrefer(SystemLookup{resolver.system}, domain, prefer);
                 }
                 report.source = "系统";
-            } else {
+            } else if (system) {
                 // 直查已有结果。系统解析多半早就回来了（命中缓存只要几毫秒），最多再等一小会儿
                 // 把它的答案一起记下：两边不一致说明系统缓存停在旧地址，排查时正需要这条
                 system->waitFor(kSystemGracePeriod);
@@ -298,8 +327,9 @@ namespace WireGuard {
                     report.source = "公网DNS(" + server + ")";
                     report.note = "解析结果为私网地址，已改用公网 DNS";
                     return publicAddress;
-                } catch (const std::exception &) {
-                    // 该服务器查询失败（超时/无记录）：换下一台
+                } catch (const std::exception &e) {
+                    // 该服务器查询失败（超时/无记录）：换下一台，原因记进报告
+                    report.failures.push_back("公网DNS(" + server + ")：" + e.what());
                 }
             }
             report.note = "解析结果为私网地址，公网 DNS 也没有查到，保留该结果";

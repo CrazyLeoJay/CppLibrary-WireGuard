@@ -60,7 +60,9 @@ namespace WireGuard {
                 if (off + 2 > buf.size()) {
                     return 0;
                 }
-                return static_cast<uint16_t>((buf[off] << 8) | buf[off + 1]);
+                // 字节先转成无符号数再移位：uint8_t 参与运算会被提升成有符号的 int
+                return static_cast<uint16_t>((static_cast<unsigned>(buf[off]) << 8U) |
+                                             static_cast<unsigned>(buf[off + 1]));
             }
 
             /** 读取报文里的大端 32 位数；越界返回 0 */
@@ -68,8 +70,8 @@ namespace WireGuard {
                 if (off + 4 > buf.size()) {
                     return 0;
                 }
-                return (static_cast<uint32_t>(buf[off]) << 24) | (static_cast<uint32_t>(buf[off + 1]) << 16) |
-                       (static_cast<uint32_t>(buf[off + 2]) << 8) | static_cast<uint32_t>(buf[off + 3]);
+                return (static_cast<uint32_t>(buf[off]) << 24U) | (static_cast<uint32_t>(buf[off + 1]) << 16U) |
+                       (static_cast<uint32_t>(buf[off + 2]) << 8U) | static_cast<uint32_t>(buf[off + 3]);
             }
 
             /**
@@ -90,15 +92,17 @@ namespace WireGuard {
                         return false;
                     }
                     const uint8_t len = buf[pos];
+                    const unsigned flags = static_cast<unsigned>(len); // 无符号：下面要按位判断
                     if (len == 0) {
                         off = end == 0 ? pos + 1 : end;
                         return true;
                     }
-                    if ((len & 0xC0) == 0xC0) {
+                    if ((flags & 0xC0U) == 0xC0U) {
                         if (pos + 2 > buf.size()) {
                             return false;
                         }
-                        const size_t target = (static_cast<size_t>(len & 0x3F) << 8) | buf[pos + 1];
+                        const size_t target = ((static_cast<size_t>(len) & 0x3FU) << 8U) |
+                                              static_cast<size_t>(buf[pos + 1]);
                         if (end == 0) {
                             end = pos + 2;
                         }
@@ -109,7 +113,7 @@ namespace WireGuard {
                         pos = target;
                         continue;
                     }
-                    if ((len & 0xC0) != 0) {
+                    if ((flags & 0xC0U) != 0U) {
                         return false; // 0x40/0x80 开头的标签不在 RFC1035 范围内
                     }
                     if (pos + 1 + len > buf.size()) {
@@ -201,6 +205,61 @@ namespace WireGuard {
                     }
                 }
             };
+
+            /**
+             * 在已连接的 socket 上发送查询并等待本次查询的应答；到 resendAt 仍无应答就重发一次
+             *
+             * @param out 收到的应答（事务ID 已核对）
+             * @return false=到 deadline 仍没有等到应答
+             * @throws 发送失败、等待出错抛出异常
+             */
+            bool exchangeDns(const int fd, const std::vector<uint8_t> &query, const uint16_t queryId,
+                             const std::string &server, const std::chrono::steady_clock::time_point &resendAt,
+                             const std::chrono::steady_clock::time_point &deadline, DnsMessage &out) {
+                uint8_t buffer[4096];
+                for (int attempt = 0; attempt < 2; ++attempt) {
+                    if (::send(fd, query.data(), query.size(), 0) != static_cast<ssize_t>(query.size())) {
+                        throw WGException("向DNS服务器%s发送查询失败: errno=%d", server.c_str(), errno);
+                    }
+                    // 第一次等到重发时刻，第二次等到截止时刻
+                    const auto waitUntil = attempt == 0 ? resendAt : deadline;
+                    while (true) {
+                        const auto now = std::chrono::steady_clock::now();
+                        if (now >= waitUntil) {
+                            break;
+                        }
+                        const long waitMs =
+                            std::chrono::duration_cast<std::chrono::milliseconds>(waitUntil - now).count();
+                        pollfd pollFd{fd, POLLIN, 0};
+                        const int ready = poll(&pollFd, 1, static_cast<int>(std::max(waitMs, 1L)));
+                        if (ready < 0) {
+                            if (errno == EINTR) {
+                                continue;
+                            }
+                            throw WGException("等待DNS服务器%s应答失败: errno=%d", server.c_str(), errno);
+                        }
+                        if (ready == 0) {
+                            continue;
+                        }
+                        const auto n = recv(fd, buffer, sizeof(buffer), 0);
+                        if (n < 0) {
+                            if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) {
+                                continue;
+                            }
+                            throw WGException("DNS服务器%s不可达: errno=%d", server.c_str(), errno);
+                        }
+                        if (n <= 0) {
+                            continue;
+                        }
+                        // 不是本次查询的应答（ID 不符）就继续等
+                        if (!parseDnsMessage(std::vector<uint8_t>(buffer, buffer + n), queryId, out)) {
+                            continue;
+                        }
+                        return true;
+                    }
+                }
+                return false;
+            }
         } // namespace
 
         IPAddress readDomainToIp(const std::string &domain, const IPType &type) {
@@ -321,8 +380,9 @@ namespace WireGuard {
             std::vector<uint8_t> query;
             query.reserve(12 + domain.size() + 2 + 4 + 4);
             // Header：ID，FLAGS(RD 按参数)，QDCOUNT=1，ANCOUNT/NSCOUNT/ARCOUNT=0
-            query.push_back(static_cast<uint8_t>(queryId >> 8));
-            query.push_back(static_cast<uint8_t>(queryId & 0xFF));
+            const unsigned id = static_cast<unsigned>(queryId);
+            query.push_back(static_cast<uint8_t>(id >> 8U));
+            query.push_back(static_cast<uint8_t>(id & 0xFFU));
             query.push_back(recursionDesired ? 0x01 : 0x00);
             query.push_back(0x00);
             query.push_back(0x00);
@@ -348,8 +408,9 @@ namespace WireGuard {
             }
             query.push_back(0x00); // QNAME结束符
             // QTYPE / QCLASS=IN
-            query.push_back(static_cast<uint8_t>(qtype >> 8));
-            query.push_back(static_cast<uint8_t>(qtype & 0xFF));
+            const unsigned type = static_cast<unsigned>(qtype);
+            query.push_back(static_cast<uint8_t>(type >> 8U));
+            query.push_back(static_cast<uint8_t>(type & 0xFFU));
             query.push_back(0x00);
             query.push_back(0x01);
             return query;
@@ -359,15 +420,15 @@ namespace WireGuard {
             if (response.size() < kDnsHeaderSize || readUint16(response, 0) != queryId) {
                 return false;
             }
-            const uint16_t flags = readUint16(response, 2);
+            const unsigned flags = static_cast<unsigned>(readUint16(response, 2));
             out = DnsMessage{};
-            out.isResponse = (flags & 0x8000) != 0;
+            out.isResponse = (flags & 0x8000U) != 0U;
             if (!out.isResponse) {
                 return false;
             }
-            out.authoritativeAnswer = (flags & 0x0400) != 0;
-            out.truncation = (flags & 0x0200) != 0;
-            out.rcode = static_cast<uint8_t>(flags & 0x000F);
+            out.authoritativeAnswer = (flags & 0x0400U) != 0U;
+            out.truncation = (flags & 0x0200U) != 0U;
+            out.rcode = static_cast<uint8_t>(flags & 0x000FU);
 
             const uint16_t questionCount = readUint16(response, 4);
             size_t off = kDnsHeaderSize;
@@ -393,7 +454,7 @@ namespace WireGuard {
             return true;
         }
 
-        bool parseDnsResponse(const std::vector<uint8_t> &response, const uint16_t queryId, const uint16_t qtype,
+        bool parseDnsResponse(const std::vector<uint8_t> &response, const uint16_t queryId, const uint16_t qtype, // NOLINT(bugprone-easily-swappable-parameters)
                               IPAddress &out) {
             DnsMessage message{};
             if (!parseDnsMessage(response, queryId, message) || message.rcode != 0) {
@@ -408,85 +469,74 @@ namespace WireGuard {
             return false;
         }
 
-        DnsMessage queryDnsServer(const std::string &server, const std::string &name, const uint16_t qtype,
+        DnsMessage queryDnsServer(const std::string &name, const uint16_t qtype, const std::string &server,
                                   const bool recursionDesired, const int timeoutMs) {
             addrinfo hints{};
-            hints.ai_family = AF_UNSPEC; // 服务器地址可以是 IPv4 或 IPv6
+            hints.ai_family = AF_UNSPEC; // 服务器可以是 IPv4、IPv6，也可以是域名（由系统解析器转成地址）
             hints.ai_socktype = SOCK_DGRAM;
-            addrinfo *serverAddr = nullptr;
-            if (getaddrinfo(server.c_str(), "53", &hints, &serverAddr) != 0 || serverAddr == nullptr) {
+            addrinfo *serverAddrs = nullptr;
+            if (getaddrinfo(server.c_str(), "53", &hints, &serverAddrs) != 0 || serverAddrs == nullptr) {
                 throw WGException("DNS服务器地址解析失败: %s", server.c_str());
             }
-            const AddrInfoReleaser addrReleaser{serverAddr};
-
-            const int fd = socket(serverAddr->ai_family, SOCK_DGRAM, serverAddr->ai_protocol);
-            if (fd < 0) {
-                throw WGException("创建DNS socket失败: errno=%d", errno);
-            }
-            const FdCloser fdCloser{fd};
-
-            // VPN 已起时默认路由指向隧道：把查询绑到物理网络，隧道不通时也发得出去。
-            // 绑不上（平台不支持/没有可用网络）就按默认路由发
-            Tools::bindToPhysicalNetwork(fd);
-            // 先 connect：内核只放行来自这台服务器的应答
-            if (connect(fd, serverAddr->ai_addr, serverAddr->ai_addrlen) < 0) {
-                throw WGException("连接DNS服务器%s失败: errno=%d", server.c_str(), errno);
+            const AddrInfoReleaser addrReleaser{serverAddrs};
+            int candidateCount = 0;
+            for (const addrinfo *counted = serverAddrs; counted != nullptr; counted = counted->ai_next) {
+                ++candidateCount;
             }
 
             const uint16_t queryId = newQueryId();
             const std::vector<uint8_t> query = buildDnsQuery(queryId, name, qtype, recursionDesired);
             const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
-            // 第二次发送的时刻：窗口过半仍无应答就重发一次，防单包丢失
-            const auto resendAt = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs) / 2;
-            uint8_t buffer[4096];
-            DnsMessage message{};
-            bool answered = false;
-            for (int attempt = 0; attempt < 2 && !answered; ++attempt) {
-                if (::send(fd, query.data(), query.size(), 0) != static_cast<ssize_t>(query.size())) {
-                    throw WGException("向DNS服务器%s发送查询失败: errno=%d", server.c_str(), errno);
+            std::string lastError;
+            int index = 0;
+            // 服务器是域名时会解析出多个地址（常见的是 IPv4、IPv6 各一个），逐个尝试：
+            // 连不上的立即换下一个；时间预算按剩余个数均分，第一个地址不应答时还给后面的留机会。
+            // 只有一个地址时它独占整个预算（前一半无应答重发一次）
+            for (const addrinfo *candidate = serverAddrs; candidate != nullptr; candidate = candidate->ai_next, ++index) {
+                const auto now = std::chrono::steady_clock::now();
+                const long remainingMs =
+                    std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count();
+                if (remainingMs <= 0) {
+                    break;
                 }
-                const auto waitUntil = attempt == 0 ? resendAt : deadline;
-                while (!answered) {
-                    const auto now = std::chrono::steady_clock::now();
-                    if (now >= waitUntil) {
-                        break;
-                    }
-                    const long waitMs = std::chrono::duration_cast<std::chrono::milliseconds>(waitUntil - now).count();
-                    pollfd pollFd{fd, POLLIN, 0};
-                    const int ready = poll(&pollFd, 1, static_cast<int>(std::max(waitMs, 1L)));
-                    if (ready < 0) {
-                        if (errno == EINTR) {
-                            continue;
+                const auto share = std::chrono::milliseconds(std::max(remainingMs / (candidateCount - index), 200L));
+                const auto addressDeadline = std::min(deadline, now + share);
+
+                const int fd = socket(candidate->ai_family, SOCK_DGRAM, candidate->ai_protocol);
+                if (fd < 0) {
+                    lastError = "创建DNS socket失败: errno=" + std::to_string(errno);
+                    continue;
+                }
+                const FdCloser fdCloser{fd};
+
+                // VPN 已起时默认路由指向隧道：把查询绑到物理网络，隧道不通时也发得出去。
+                // 绑不上（平台不支持/没有可用网络）就按默认路由发
+                Tools::bindToPhysicalNetwork(fd);
+                // 先 connect：内核只放行来自这个地址的应答
+                if (connect(fd, candidate->ai_addr, candidate->ai_addrlen) < 0) {
+                    // 这个地址在当前网络用不了（如没有 IPv6 路由）：换下一个
+                    lastError = "连接DNS服务器" + server + "失败: errno=" + std::to_string(errno);
+                    continue;
+                }
+
+                const auto resendAt = now + (addressDeadline - now) / 2;
+                DnsMessage message{};
+                try {
+                    if (exchangeDns(fd, query, queryId, server, resendAt, addressDeadline, message)) {
+                        if (message.truncation) {
+                            throw WGException("DNS服务器%s的应答被截断", server.c_str());
                         }
-                        throw WGException("等待DNS服务器%s应答失败: errno=%d", server.c_str(), errno);
+                        return message;
                     }
-                    if (ready == 0) {
-                        continue;
-                    }
-                    const auto n = recv(fd, buffer, sizeof(buffer), 0);
-                    if (n < 0) {
-                        if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) {
-                            continue;
-                        }
-                        throw WGException("DNS服务器%s不可达: errno=%d", server.c_str(), errno);
-                    }
-                    if (n <= 0) {
-                        continue;
-                    }
-                    // 不是本次查询的应答（ID 不符）就继续等
-                    if (!parseDnsMessage(std::vector<uint8_t>(buffer, buffer + n), queryId, message)) {
-                        continue;
-                    }
-                    if (message.truncation) {
-                        throw WGException("DNS服务器%s的应答被截断", server.c_str());
-                    }
-                    answered = true;
+                    lastError = "DNS服务器" + server + "应答超时";
+                } catch (const std::exception &e) {
+                    lastError = e.what();
                 }
             }
-            if (!answered) {
-                throw WGException("DNS服务器%s应答超时", server.c_str());
+            if (lastError.empty()) {
+                lastError = "DNS服务器" + server + "应答超时";
             }
-            return message;
+            throw WGException("%s", lastError.c_str());
         }
 
         IPAddress readDomainToIpFromDnsServer(const std::string &domain, const IPType &type,
@@ -495,7 +545,7 @@ namespace WireGuard {
             const char *recordName = type == IPV4 ? "A" : "AAAA";
             DnsMessage message{};
             try {
-                message = queryDnsServer(dnsServer, domain, qtype, true, kQueryTimeoutMs);
+                message = queryDnsServer(domain, qtype, dnsServer, true, kQueryTimeoutMs);
             } catch (const std::exception &e) {
                 throw WGException("DNS服务器%s未返回%s记录（%s）", dnsServer.c_str(), recordName, e.what());
             }

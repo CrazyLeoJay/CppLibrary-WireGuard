@@ -433,6 +433,51 @@ namespace {
         ASSERT_TRUE(systemCallsSettled(fake, 1)); // 系统解析器同样只要了 IPv6
     }
 
+    TEST(PeerDomainTest, PreferLocalKeepsSystemAnswerBeforeDirectSources) {
+        // "优先本地"：系统（本地）解析的结果排最前，与直查来源加入之前的行为一致——
+        // 在家时路由器 DNS 对自家域名返回内网地址，选这个范围的用户要的就是它。
+        // 直查来源给出的是公网地址：不等它们跑完，记下来备查
+        DomainResolver resolver;
+        resolver.system = [](const std::string &, const IPAddress::Family) {
+            // 让本地解析比直查慢一点：核对记录时直查来源肯定已经出结果
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            return ip("10.3.3.2");
+        };
+        resolver.direct = [](const std::string &, const IPAddress::Family, const std::string &) {
+            return ip("203.0.113.20");
+        };
+        resolver.authoritative = [](const std::string &, const IPAddress::Family,
+                                    const std::vector<std::string> &) {
+            return ip("203.0.113.30");
+        };
+        resolver.dnsServers = {"198.51.100.1"};
+        resolver.publicServers = {"223.5.5.5", "119.29.29.29"};
+        DomainResolveReport report;
+        EXPECT_EQ(resolvePeerDomain("peer.test", DnsPrefer::PREFER_IPV4, DnsScope::PREFER_LOCAL, resolver, report).toIpStr(),
+                  "10.3.3.2");
+        EXPECT_EQ(report.source, "系统");
+        EXPECT_FALSE(report.note.empty());
+        EXPECT_EQ(report.others,
+                  std::vector<std::string>({"配置DNS(198.51.100.1)=203.0.113.20", "权威=203.0.113.30"}));
+        EXPECT_TRUE(report.failures.empty());
+    }
+
+    TEST(PeerDomainTest, PreferLocalFallsBackToDirectSourcesWhenSystemFails) {
+        // 系统解析不通（切网瞬间，或 VPN 的 DNS 要经过不通的隧道）：才轮到直查来源，顺序不变
+        FakeResolver fake;
+        fake.enableAuthoritative = true;
+        fake.ipv4Throws = true;
+        fake.ipv6Throws = true;
+        DomainResolver resolver = fake.make();
+        resolver.dnsServers = {"198.51.100.1"};
+        DomainResolveReport report;
+        EXPECT_EQ(resolvePeerDomain("peer.test", DnsPrefer::PREFER_IPV4, DnsScope::PREFER_LOCAL, resolver, report).toIpStr(),
+                  kPublicIp);
+        EXPECT_EQ(report.source, "配置DNS(198.51.100.1)");
+        ASSERT_EQ(report.failures.size(), static_cast<size_t>(1));
+        EXPECT_EQ(fake.systemCalls.load(), 2); // IPv4、IPv6 各试一次
+    }
+
     TEST(PeerDomainTest, PrivateAnswerFromConfiguredDnsDependsOnScope) {
         // 填写的 DNS 返回内网地址（路由器 NAT 回流的典型答案）：
         // 优先广域网 → 改用公网 DNS 的地址；优先本地 → 保留它
@@ -452,10 +497,19 @@ namespace {
         EXPECT_TRUE(recorded);
         ASSERT_TRUE(systemCallsSettled(fake, 1));
 
+        // 优先本地：本地（系统）解析的结果排最前，配置的 DNS 的内网地址不参与选用
+        EXPECT_EQ(resolvePeerDomain("peer.test", DnsPrefer::PREFER_IPV4, DnsScope::PREFER_LOCAL, resolver, report).toIpStr(),
+                  kPublicIp);
+        EXPECT_EQ(report.source, "系统");
+        ASSERT_TRUE(systemCallsSettled(fake, 2));
+
+        // 优先本地且系统解析不通：退到配置的 DNS，它给的内网地址原样保留，不改查公网 DNS
+        fake.ipv4Throws = true;
+        fake.ipv6Throws = true;
         EXPECT_EQ(resolvePeerDomain("peer.test", DnsPrefer::PREFER_IPV4, DnsScope::PREFER_LOCAL, resolver, report).toIpStr(),
                   "10.3.3.2");
         EXPECT_EQ(report.source, "配置DNS(198.51.100.1)");
-        ASSERT_TRUE(systemCallsSettled(fake, 2));
+        ASSERT_TRUE(systemCallsSettled(fake, 4));
     }
 
     TEST(PeerDomainTest, SlowSystemResolverDoesNotDelayDirectAnswer) {
