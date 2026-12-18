@@ -18,6 +18,7 @@ import WGEditConfigViewModel from '../view_model/WGEditConfigViewModel';
 import { ClipboardStatus } from '../view_model/WGEditConfigViewModel';
 import { SymbolGlyphModifier } from '@ohos.arkui.modifier';
 import { DiyTextInput as WgCardTextInput } from './component/DiyTextInput';
+import { DnsTestResultView } from './component/DnsTestResultView';
 import PeerEditConfig from 'wg_tunnel/src/main/ets/model/entity/PeerEditConfig';
 import WGEditConfigParams from '../entity/WGEditConfigParams';
 import { LLog, DnsResolveMode, DnsScope, AppFilterMode, AppFilterItem, isIpv6RouteUnmatchedByInput } from 'wg_tunnel';
@@ -570,7 +571,7 @@ struct PeerEditCardView {
         .width('100%')
 
         // 解析测试按钮（随解析偏好一起显示/隐藏）
-        Row({ space: '8vp' }) {
+        Row() {
           Button("解析测试", { type: ButtonType.Normal })
             .fontSize('14fp')
             .fontColor(Color.White)
@@ -581,13 +582,13 @@ struct PeerEditCardView {
             .onClick(() => {
               this.data.testDnsResolve(this.getUIContext());
             })
-          if (this.data.dnsTestResult.length > 0) {
-            Text(this.data.dnsTestResult)
-              .fontSize('14fp')
-              .layoutWeight(1)
-          }
         }
         .width('100%')
+
+        // 解析结果纵向三行（本地、权威、采用），每行标出答案来自哪个 DNS 服务
+        if (this.data.dnsTestRows.length > 0) {
+          DnsTestResultView({ rows: this.data.dnsTestRows })
+        }
       }
 
       WgCardTextInput({

@@ -73,6 +73,24 @@ export function dnsToIpWithType(domain: string, type: number): Promise<string>;
  */
 export function dnsToIpFromServer(domain: string, type: number, server: string): Promise<string>;
 
+/** 完整解析流程的结果：地址，以及采用的是哪个来源 */
+export interface ResolveOutcome {
+  /** 解析出的地址（IPv6 带方括号） */
+  address: string;
+  /** 采用的来源：配置DNS(地址)、权威(应答的服务器)、系统、公网DNS(地址) */
+  source: string;
+  /** 补充说明，如"结果为私网地址，已改用公网 DNS"；没有则为一串空字符 */
+  note: string;
+}
+
+/** 权威查询的结果：地址，以及是哪台权威服务器应答的 */
+export interface AuthoritativeOutcome {
+  /** 权威服务器给出的地址（IPv6 带方括号） */
+  address: string;
+  /** 应答的权威服务器的地址 */
+  server: string;
+}
+
 /**
  * 解析对端域名（连接时的解析与「解析测试」用），与核心自愈时的重解析是同一套流程：
  * 为该域名填写的解析 DNS、域名的权威服务器、系统解析器三路并发，
@@ -83,19 +101,19 @@ export function dnsToIpFromServer(domain: string, type: number, server: string):
  * @param dnsMode 域名解析偏好（DnsResolveMode）
  * @param dnsScope 域名解析范围（DnsScope）
  * @param dnsServers 为该域名填写的解析 DNS；没有填传空数组
- * @returns 解析出的地址（IPv6 带方括号）；各来源都失败时 reject
+ * @returns 解析结果；各来源都失败时 reject
  */
-export function resolveDomain(domain: string, dnsMode: number, dnsScope: number, dnsServers: string[]): Promise<string>;
+export function resolveDomain(domain: string, dnsMode: number, dnsScope: number, dnsServers: string[]): Promise<ResolveOutcome>;
 
 /**
  * 只向域名的权威服务器查询（「解析测试」用：与系统解析的结果并排，判断是否缓存滞后）
  *
  * @param domain 域名
- * @param preferIpv6 是否先要 IPv6（要不到再要 IPv4）
+ * @param dnsMode 域名解析偏好（DnsResolveMode），与完整解析流程里的权威来源用同一套
  * @param dnsServers 为该域名填写的解析 DNS；发现权威服务器时排在公共 DNS 之后询问。没有填传空数组
- * @returns 权威服务器给出的地址（IPv6 带方括号）；查询失败时 reject
+ * @returns 权威查询的结果；查询失败时 reject
  */
-export function resolveDomainAuthoritative(domain: string, preferIpv6: boolean, dnsServers: string[]): Promise<string>;
+export function resolveDomainAuthoritative(domain: string, dnsMode: number, dnsServers: string[]): Promise<AuthoritativeOutcome>;
 
 /**
  * @author leojay`fu

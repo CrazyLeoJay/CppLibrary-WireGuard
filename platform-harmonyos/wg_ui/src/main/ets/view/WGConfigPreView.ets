@@ -36,6 +36,7 @@ import { WireGuard } from 'wg_tunnel/src/main/ets/model/WGHelper';
 import { LLog } from 'wg_tunnel/src/main/ets/tools/LLog';
 import WGConfigPreViewParams from '../entity/WGConfigPreViewParams';
 import WGConfigPreViewModel, { IconSwitchBtnParam } from '../view_model/WGConfigPreViewModel';
+import { DnsTestResultView } from './component/DnsTestResultView';
 import { vpnToggleState } from '../view_model/VpnToggleService';
 import { SymbolGlyphModifier } from '@kit.ArkUI';
 import { WireGuardNav } from '../../../../Index';
@@ -493,7 +494,7 @@ struct PeerCardView {
           }
         }
 
-        Row({ space: '8vp' }) {
+        Row() {
           Button("解析测试", { type: ButtonType.Normal })
             .fontSize('14fp')
             .fontColor(Color.White)
@@ -504,13 +505,13 @@ struct PeerCardView {
             .onClick(() => {
               this.vm.testPeerDnsResolve(this.getUIContext(), this.index)
             })
-          if (this.vm.peerDnsTestResult[this.index]) {
-            Text(this.vm.peerDnsTestResult[this.index])
-              .fontSize('14fp')
-              .layoutWeight(1)
-          }
         }
         .width('100%')
+
+        // 解析结果纵向三行（本地、权威、采用），每行标出答案来自哪个 DNS 服务
+        if (this.vm.peerDnsTestRows[this.index]) {
+          DnsTestResultView({ rows: this.vm.peerDnsTestRows[this.index] })
+        }
       }
 
       if (this.vm.isVpnOpen && this.data.endpoint.type == SiteUrlType.Domain

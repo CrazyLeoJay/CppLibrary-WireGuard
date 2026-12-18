@@ -15,7 +15,7 @@
  *
  */
 import { LLog, DnsResolveMode, DnsScope, SiteUrlType, WebSitePoint, WireGuard } from '../../../../../Index';
-import { dnsResolveByMode, formatDnsError, getDnsMode, getDnsScope, getResolveDnsServers, parseResolveDnsServers, resolveAuthoritative, systemDnsResolveAll, wantIpv6ByMode, ResolveDnsEntry, ResolveDnsEntryType, classifyResolveDnsServers, domainResolveDnsHint, invalidResolveDnsMessage } from '../../tools/DnsResolve';
+import { formatDnsError, getDnsMode, getDnsScope, getResolveDnsServers, parseResolveDnsServers, ResolveDnsEntry, ResolveDnsEntryType, classifyResolveDnsServers, domainResolveDnsHint, invalidResolveDnsMessage, DnsTestRow, runDnsResolveTest } from '../../tools/DnsResolve';
 import { AddressType } from '../ParamsRegex';
 import { UIContext } from '@kit.ArkUI';
 
@@ -24,16 +24,6 @@ const TAG = "Peer编辑配置"
 /**
  * @author leojay`fu
  */
-/** 从 AllSettled 解析结果取值：fulfilled 取 value，否则取 fallback */
-function settledValue(r: PromiseSettledResult<string>, fallback: string): string {
-  return r.status === 'fulfilled' ? r.value : fallback;
-}
-
-/** 从 AllSettled 解析结果取 IP 列表字符串：fulfilled 逗号连接，否则取 fallback */
-function settledListValue(r: PromiseSettledResult<string[]>, fallback: string): string {
-  return r.status === 'fulfilled' ? r.value.join(', ') : fallback;
-}
-
 @ObservedV2
 export default class PeerEditConfig {
   @Trace publicKey?: string; // 对等节点的PublicKey
@@ -50,7 +40,7 @@ export default class PeerEditConfig {
   @Trace resolveDnsServers: string = ""; // 为域名填写的解析 DNS（IPv4/IPv6/域名，英文逗号分隔；留空=只直查权威服务器）
   @Trace resolveDnsCheckMessage: string = ""; // 「解析DNS」输入框下方的提示：填了域名时提醒它依赖系统解析
   @Trace resolveDnsCheckIsError: boolean = false; // 提示是不是"不合法"的错误
-  @Trace dnsTestResult: string = ""; // DNS解析测试结果
+  @Trace dnsTestRows: DnsTestRow[] = []; // 「解析测试」的结果：本地、权威、采用三行，每行标出答案来自哪个 DNS 服务
   private resolveDnsCheckSeq: number = 0; // 提示检查的序号：输入连续变化时只采用最后一次的结果
 
   // 允许访问的IP规则（英文逗号拆分为IPv4/IPv6段数组）
@@ -156,7 +146,7 @@ export default class PeerEditConfig {
    * @returns 是否为域名且成功发起解析
    */
   async testDnsResolve(context: UIContext): Promise<boolean> {
-    this.dnsTestResult = "";
+    this.dnsTestRows = [];
     const host = this.extractHostFromAddress();
     if (!host) {
       context.getPromptAction().showToast({ message: "对端地址为空" });
@@ -168,22 +158,15 @@ export default class PeerEditConfig {
       return false;
     }
     try {
-      // 三路并行：本地（系统DNS，全部记录）、权威（直接问域名的权威服务器）、
+      // 三行并排：本地（系统解析）、权威（直接问域名的权威服务器）、
       // 采用（连接时实际使用的解析流程：填写的解析 DNS → 权威 → 系统解析，按所选解析范围）
       const dnsServers = parseResolveDnsServers(this.resolveDnsServers);
-      const settled = await Promise.allSettled([
-        systemDnsResolveAll(host, wantIpv6ByMode(this.dnsMode)),
-        resolveAuthoritative(host, this.dnsMode, dnsServers),
-        dnsResolveByMode(host, this.dnsMode, this.dnsScope, dnsServers),
-      ]);
-      const local: string = settledListValue(settled[0], '解析失败');
-      const authoritative: string = settledValue(settled[1], '解析失败');
-      const adopted: string = settledValue(settled[2], '解析失败');
-      this.dnsTestResult = `本地: ${local}\n权威: ${authoritative}\n采用: ${adopted}`;
-      return settled[0].status === 'fulfilled' || settled[2].status === 'fulfilled';
+      this.dnsTestRows = await runDnsResolveTest(host, this.dnsMode, this.dnsScope, dnsServers);
+      return true;
     } catch (e) {
       const err = e instanceof Error ? e : new Error(String(e));
-      this.dnsTestResult = formatDnsError(err);
+      const message = formatDnsError(err);
+      this.dnsTestRows = [{ label: '解析测试', server: '', result: message, failed: true, note: '' } as DnsTestRow];
       return false;
     }
   }

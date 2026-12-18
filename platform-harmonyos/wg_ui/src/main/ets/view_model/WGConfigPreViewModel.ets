@@ -27,13 +27,10 @@ import {
   getDnsMode,
   getDnsScope,
   getResolveDnsServers,
-  dnsResolveByMode,
-  resolveAuthoritative,
   formatDnsError,
-  systemDnsResolveAll,
-  wantIpv6ByMode,
   SiteUrlType,
-  DnsScope
+  DnsTestRow,
+  runDnsResolveTest
 } from 'wg_tunnel';
 import { vpnToggleService, vpnToggleState } from './VpnToggleService';
 import { JSON } from '@kit.ArkTS';
@@ -41,16 +38,6 @@ import { AppStorageV2, UIContext } from '@kit.ArkUI';
 
 const systemPasteboard: pasteboard.SystemPasteboard = pasteboard.getSystemPasteboard();
 const TAG = "配置查看"
-
-/** 从 AllSettled 解析结果取值：fulfilled 取 value，否则取 fallback */
-function settledValue(r: PromiseSettledResult<string>, fallback: string): string {
-  return r.status === 'fulfilled' ? r.value : fallback;
-}
-
-/** 从 AllSettled 解析结果取 IP 列表字符串：fulfilled 逗号连接，否则取 fallback */
-function settledListValue(r: PromiseSettledResult<string[]>, fallback: string): string {
-  return r.status === 'fulfilled' ? r.value.join(', ') : fallback;
-}
 
 @ObservedV2
 export default class WGConfigPreViewModel {
@@ -64,7 +51,7 @@ export default class WGConfigPreViewModel {
   @Trace isVpnOpen: boolean = false;
   @Trace logData: WGStreamLogsData = AppStorageV2.connect(WGStreamLogsData, () => new WGStreamLogsData())!;
   @Trace connectedIps: Record<number, string> = {}; // peerIndex -> 实际连接的IP地址
-  @Trace peerDnsTestResult: string[] = []; // peerIndex -> 解析测试结果（数组整体重建触发UI刷新）
+  @Trace peerDnsTestRows: DnsTestRow[][] = []; // peerIndex -> 解析测试的三行结果（外层数组整体重建触发UI刷新）
   /**
    * 是否发生为获取参数异常
    */
@@ -228,30 +215,22 @@ export default class WGConfigPreViewModel {
       context.getPromptAction().showToast({ message: "对端地址不是域名，无需DNS解析" });
       return;
     }
-    // 三路并行：本地（系统DNS，全部记录）、权威（直接问域名的权威服务器）、
+    // 三行并排：本地（系统解析）、权威（直接问域名的权威服务器）、
     // 采用（连接时实际使用的解析流程：填写的解析 DNS → 权威 → 系统解析，按该 Peer 的解析范围）
     const mode = getDnsMode(peer.endpoint);
     const scope = getDnsScope(peer.endpoint);
     const dnsServers = getResolveDnsServers(peer.endpoint);
+    let rows: DnsTestRow[];
     try {
-      const settled = await Promise.allSettled([
-        systemDnsResolveAll(peer.endpoint.ipStrOrDomain, wantIpv6ByMode(mode)),
-        resolveAuthoritative(peer.endpoint.ipStrOrDomain, mode, dnsServers),
-        dnsResolveByMode(peer.endpoint.ipStrOrDomain, mode, scope, dnsServers),
-      ]);
-      const local: string = settledListValue(settled[0], '解析失败');
-      const authoritative: string = settledValue(settled[1], '解析失败');
-      const adopted: string = settledValue(settled[2], '解析失败');
-      // @Trace 数组需整体重建才触发 UI 刷新
-      const newResult: string[] = this.peerDnsTestResult.slice();
-      newResult[index] = `本地: ${local}\n权威: ${authoritative}\n采用: ${adopted}`;
-      this.peerDnsTestResult = newResult;
+      rows = await runDnsResolveTest(peer.endpoint.ipStrOrDomain, mode, scope, dnsServers);
     } catch (e) {
       const err = e instanceof Error ? e : new Error(String(e));
-      const newResult: string[] = this.peerDnsTestResult.slice();
-      newResult[index] = formatDnsError(err);
-      this.peerDnsTestResult = newResult;
+      rows = [{ label: '解析测试', server: '', result: formatDnsError(err), failed: true, note: '' } as DnsTestRow];
     }
+    // @Trace 数组需整体重建才触发 UI 刷新
+    const newResult: DnsTestRow[][] = this.peerDnsTestRows.slice();
+    newResult[index] = rows;
+    this.peerDnsTestRows = newResult;
   }
 
   updateLogViewData(log: StreamLogMessage, sortAes: boolean) {

@@ -72,8 +72,21 @@ function stripIpv6Brackets(ip: string): string {
   return ip.startsWith('[') && ip.endsWith(']') ? ip.substring(1, ip.length - 1) : ip;
 }
 
+/** 完整解析流程的结果：地址，以及采用的是哪个来源 */
+export interface ResolveOutcome {
+  address: string; // IPv6 不带方括号
+  source: string; // 采用的来源：配置DNS(地址)、权威(应答的服务器)、系统、公网DNS(地址)
+  note: string; // 补充说明，如"结果为私网地址，已改用公网 DNS"
+}
+
+/** 权威查询的结果：地址，以及是哪台权威服务器应答的 */
+export interface AuthoritativeOutcome {
+  address: string; // IPv6 不带方括号
+  server: string; // 应答的权威服务器
+}
+
 /**
- * 按解析偏好解析域名（域名端点解析的统一入口）
+ * 按解析偏好解析域名，并带回采用的是哪个来源（域名端点解析的统一入口）
  *
  * 解析交给核心（native.resolveDomain），与连接后核心自己的重解析是同一套流程：
  * 为该域名填写的解析 DNS、域名的权威服务器、系统解析器三路同时查询，按这个顺序取第一个
@@ -87,20 +100,20 @@ function stripIpv6Brackets(ip: string): string {
  * @param mode 解析偏好（IP版本四选一）
  * @param scope 解析范围：优先广域网/优先本地（缺省=优先广域网）
  * @param dnsServers 为该域名填写的解析 DNS（缺省为空：只直查权威服务器）
- * @returns 解析后的IP字符串（IPv6 不带方括号）
+ * @returns 解析结果
  * @throws 解析失败抛出异常
  */
-export async function dnsResolveByMode(domain: string, mode: DnsResolveMode,
-  scope: DnsScope = DnsScope.PREFER_WAN, dnsServers: string[] = []): Promise<string> {
+export async function dnsResolveDetailed(domain: string, mode: DnsResolveMode,
+  scope: DnsScope = DnsScope.PREFER_WAN, dnsServers: string[] = []): Promise<ResolveOutcome> {
   LLog.info(TAG, `dnsResolveByMode: domain=${domain}, mode=${mode}, scope=${scope}, dnsServers=${JSON.stringify(dnsServers)}`)
   try {
-    const resolved = (await native.resolveDomain(domain, mode, scope, dnsServers)).trim();
-    if (!resolved) {
+    const outcome = await native.resolveDomain(domain, mode, scope, dnsServers);
+    const address = stripIpv6Brackets(outcome.address.trim());
+    if (!address) {
       throw new Error('核心未返回解析结果');
     }
-    const result = stripIpv6Brackets(resolved);
-    LLog.info(TAG, `dnsResolveByMode: domain=${domain}, resolved=${result}`)
-    return result;
+    LLog.info(TAG, `dnsResolveByMode: domain=${domain}, resolved=${address}（来源 ${outcome.source}）`)
+    return { address: address, source: outcome.source, note: outcome.note } as ResolveOutcome;
   } catch (e) {
     const errMsg = e instanceof Error ? e.message : String(e);
     if (!errMsg.includes(NATIVE_UNAVAILABLE)) {
@@ -109,21 +122,120 @@ export async function dnsResolveByMode(domain: string, mode: DnsResolveMode,
     }
     LLog.warn(TAG, `核心解析接口不可用，退回本地解析流程: domain=${domain}, error=${errMsg}`)
   }
-  return dnsResolveLocal(domain, mode, scope);
+  const localAddress = await dnsResolveLocal(domain, mode, scope);
+  return { address: localAddress, source: '本地流程', note: '' } as ResolveOutcome;
+}
+
+/**
+ * 按解析偏好解析域名：只取地址（连接时用）。详见 dnsResolveDetailed
+ * @returns 解析后的IP字符串（IPv6 不带方括号）
+ * @throws 解析失败抛出异常
+ */
+export async function dnsResolveByMode(domain: string, mode: DnsResolveMode,
+  scope: DnsScope = DnsScope.PREFER_WAN, dnsServers: string[] = []): Promise<string> {
+  return (await dnsResolveDetailed(domain, mode, scope, dnsServers)).address;
 }
 
 /**
  * 只向域名的权威服务器查询（「解析测试」用：与本地解析的结果并排展示，一眼看出是否缓存滞后）
+ * 与完整解析流程里的权威来源是同一套查询、同一套解析偏好
  * @param domain 域名
- * @param mode 解析偏好：决定先要 IPv4 还是 IPv6
+ * @param mode 解析偏好：决定先要 IPv4 还是 IPv6、要不要强制
  * @param dnsServers 为该域名填写的解析 DNS：发现权威服务器时排在公共 DNS 之后询问
- * @returns 解析后的IP字符串（IPv6 不带方括号）
+ * @returns 权威给出的地址，以及是哪台权威服务器应答的
  * @throws 查询失败抛出异常
  */
 export async function resolveAuthoritative(domain: string, mode: DnsResolveMode,
-  dnsServers: string[] = []): Promise<string> {
-  const resolved = (await native.resolveDomainAuthoritative(domain, wantIpv6ByMode(mode), dnsServers)).trim();
-  return stripIpv6Brackets(resolved);
+  dnsServers: string[] = []): Promise<AuthoritativeOutcome> {
+  const outcome = await native.resolveDomainAuthoritative(domain, mode, dnsServers);
+  return { address: stripIpv6Brackets(outcome.address.trim()), server: outcome.server } as AuthoritativeOutcome;
+}
+
+/**
+ * 当前默认网络的 DNS 服务器（「本地」解析走的就是它们）
+ * VPN 已连接时拿到的是 VPN 的 DNS
+ * @returns DNS 地址列表；拿不到时为空数组
+ */
+export async function systemDnsServers(): Promise<string[]> {
+  try {
+    const netHandle = connection.getDefaultNetSync();
+    const properties = await connection.getConnectionProperties(netHandle);
+    return properties.dnses.map((it) => it.address).filter((it) => it.length > 0);
+  } catch (e) {
+    LLog.warn(TAG, `读取当前网络的 DNS 服务器失败: ${e}`)
+    return [];
+  }
+}
+
+/** 「解析测试」里的一行：这一行是谁给的答案、答案是什么 */
+export interface DnsTestRow {
+  label: string; // 行名：本地 / 权威 / 采用
+  server: string; // 答案来自哪个 DNS 服务（显示在结果前面的标签）
+  result: string; // 解析结果；失败时为空串或失败原因
+  failed: boolean; // 这一路是否失败
+  note: string; // 补充说明（如"结果为私网地址，已改用公网 DNS"），没有则为空串
+}
+
+/** 从 AllSettled 结果取值：fulfilled 取 value，否则取 fallback */
+function settledOf<T>(r: PromiseSettledResult<T>, fallback: T): T {
+  return r.status === 'fulfilled' ? r.value : fallback;
+}
+
+/**
+ * 「解析测试」：三路并排比较，每行标出答案来自哪个 DNS 服务
+ * - 本地：系统解析器的结果，标的是当前网络的 DNS 服务器
+ * - 权威：域名的权威服务器的结果，标的是应答的那一台
+ * - 采用：连接时实际会用的地址，标的是采用的来源
+ *
+ * 「采用」与连接时调的是同一个接口、同样的参数；「权威」与流程里的权威来源是同一套查询。
+ * 「本地」「权威」是另外单独查的参照，不是流程里那两路当时拿到的值：同一个域名有多条记录、
+ * 按线路返回不同地址时，可能与「采用」那一路内部拿到的具体记录不同。
+ *
+ * @param host 域名
+ * @param mode 解析偏好
+ * @param scope 解析范围
+ * @param dnsServers 为该域名填写的解析 DNS
+ * @returns 固定三行：本地、权威、采用
+ */
+export async function runDnsResolveTest(host: string, mode: DnsResolveMode, scope: DnsScope,
+  dnsServers: string[]): Promise<DnsTestRow[]> {
+  const settled = await Promise.allSettled([
+    systemDnsResolveAll(host, wantIpv6ByMode(mode)),
+    systemDnsServers(),
+    resolveAuthoritative(host, mode, dnsServers),
+    dnsResolveDetailed(host, mode, scope, dnsServers),
+  ]);
+  const local: string[] = settledOf(settled[0], []);
+  const dnsList: string[] = settledOf(settled[1], []);
+  // 系统解析器说不出自己用的是哪台 DNS：用当前网络的 DNS 列表标出来
+  const systemDns = dnsList.length > 0 ? `系统 DNS ${dnsList.join(', ')}` : '系统 DNS';
+  const authority: AuthoritativeOutcome = settledOf(settled[2],
+    { address: '', server: '' } as AuthoritativeOutcome);
+  const adopted: ResolveOutcome = settledOf(settled[3],
+    { address: '', source: '', note: '' } as ResolveOutcome);
+  return [
+    {
+      label: '本地',
+      server: systemDns,
+      result: local.join(', '),
+      failed: settled[0].status !== 'fulfilled' || local.length === 0,
+      note: ''
+    } as DnsTestRow,
+    {
+      label: '权威',
+      server: authority.server.length > 0 ? authority.server : '域名的权威服务器',
+      result: authority.address,
+      failed: settled[2].status !== 'fulfilled',
+      note: ''
+    } as DnsTestRow,
+    {
+      label: '采用',
+      server: adopted.source === '系统' ? systemDns : adopted.source,
+      result: adopted.address,
+      failed: settled[3].status !== 'fulfilled',
+      note: adopted.note
+    } as DnsTestRow,
+  ];
 }
 
 /**
