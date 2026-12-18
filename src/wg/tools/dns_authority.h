@@ -70,10 +70,12 @@ namespace WireGuard {
              * @param domain 域名
              * @param addressFamily 要 IPv4 还是 IPv6 地址
              * @param bootstrapServers 用来查 NS 记录的引导 DNS，依次尝试。公共递归 DNS 排在前面最稳妥
+             * @param answeredBy 可选：带回答案的那台权威服务器的地址（日志与界面展示用）
              * @throws 没有权威服务器、全部不应答、域名不存在、没有该族地址、超过时间预算时抛出异常
              */
             IPAddress resolve(const std::string &domain, IPAddress::Family addressFamily,
-                              const std::vector<std::string> &bootstrapServers);
+                              const std::vector<std::string> &bootstrapServers,
+                              std::string *answeredBy = nullptr);
 
             /** 丢掉 domain 相关 zone 的缓存（权威服务器可能变了），下次重新发现 */
             void invalidate(const std::string &domain);
@@ -86,7 +88,7 @@ namespace WireGuard {
 
             IPAddress resolveWithin(const std::string &domain, IPAddress::Family addressFamily,
                                     const std::vector<std::string> &bootstrapServers, const TimePoint &deadline,
-                                    int depth);
+                                    int depth, std::string *answeredBy);
 
             /** 取 domain 所属 zone 的权威服务器：先查缓存，没有再逐级向上发现 */
             Zone zoneFor(const std::string &domain, const std::vector<std::string> &bootstrapServers,

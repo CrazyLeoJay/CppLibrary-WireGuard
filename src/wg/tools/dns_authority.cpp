@@ -267,14 +267,16 @@ namespace WireGuard {
         }
 
         IPAddress AuthoritativeDns::resolve(const std::string &domain, const IPAddress::Family addressFamily,
-                                            const std::vector<std::string> &bootstrapServers) {
+                                            const std::vector<std::string> &bootstrapServers,
+                                            std::string *answeredBy) {
             const auto deadline = Clock::now() + std::chrono::milliseconds(AUTHORITATIVE_QUERY_BUDGET_MS);
-            return resolveWithin(domain, addressFamily, bootstrapServers, deadline, 0);
+            return resolveWithin(domain, addressFamily, bootstrapServers, deadline, 0, answeredBy);
         }
 
         IPAddress AuthoritativeDns::resolveWithin(const std::string &domain, const IPAddress::Family addressFamily,
                                                   const std::vector<std::string> &bootstrapServers,
-                                                  const TimePoint &deadline, const int depth) {
+                                                  const TimePoint &deadline, const int depth,
+                                                  std::string *answeredBy) {
             const uint16_t qtype = addressFamily == IPAddress::IPv4 ? kTypeA : kTypeAAAA;
             const Zone zone = zoneFor(domain, bootstrapServers, deadline);
             std::string lastError = "没有可用的权威服务器";
@@ -306,6 +308,9 @@ namespace WireGuard {
                 }
                 for (const auto &record: answer.answers) {
                     if (record.type == qtype && record.hasAddress) {
+                        if (answeredBy != nullptr) {
+                            *answeredBy = serverText(server);
+                        }
                         return record.address;
                     }
                 }
@@ -315,7 +320,8 @@ namespace WireGuard {
                             throw WGException("权威直查 %s 失败：CNAME 跳数超过 %d", domain.c_str(), kMaxCnameDepth);
                         }
                         // 目标在别的 zone，应答里没带它的地址：对目标名重新走一遍
-                        return resolveWithin(record.target, addressFamily, bootstrapServers, deadline, depth + 1);
+                        return resolveWithin(record.target, addressFamily, bootstrapServers, deadline, depth + 1,
+                                             answeredBy);
                     }
                 }
                 throw WGException("权威直查 %s 失败：权威服务器没有该域名的 %s 记录", domain.c_str(),

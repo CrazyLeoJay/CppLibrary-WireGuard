@@ -453,3 +453,12 @@ TEST(DnsAuthority, LiveDiscoveryIsNotDerailedByAuthoritativeOnlyBootstrap) {
     EXPECT_EQ(address.family, WireGuard::IPAddress::IPv4);
     EXPECT_NE(address.ip.ipv4, 0U);
 }
+
+TEST(DnsAuthority, LiveAuthoritativeLookupReportsTheAnsweringServer) {
+    // 「解析测试」的权威查询除了地址，还带回是哪台权威服务器应答的（界面上标出用的是哪个 DNS 服务）
+    const WireGuard::Tools::AuthoritativeAnswer answer = WireGuard::Tools::resolvePeerDomainAuthoritative(
+        "www.baidu.com", WireGuard::DnsPrefer::FORCE_IPV4, {"223.5.5.5", "119.29.29.29"});
+    EXPECT_EQ(answer.address.family, WireGuard::IPAddress::IPv4);
+    EXPECT_NE(answer.address.ip.ipv4, 0U);
+    EXPECT_FALSE(answer.server.empty());
+}
