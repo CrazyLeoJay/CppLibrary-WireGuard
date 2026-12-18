@@ -427,6 +427,7 @@ namespace WireGuard {
                 return false;
             }
             out.authoritativeAnswer = (flags & 0x0400U) != 0U;
+            out.recursionAvailable = (flags & 0x0080U) != 0U;
             out.truncation = (flags & 0x0200U) != 0U;
             out.rcode = static_cast<uint8_t>(flags & 0x000FU);
 

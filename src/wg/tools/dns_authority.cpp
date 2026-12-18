@@ -28,6 +28,12 @@ namespace WireGuard {
             /** 向一台服务器发一次查询的等待上限；总预算由调用方按剩余时间收紧 */
             constexpr int kStepTimeoutMs = 2000;
 
+            /**
+             * 向引导 DNS 查 NS 记录时每台最多等多久
+             * 引导查询正常几十毫秒就有结果；列表里可能有不通的服务器，等久了会把找权威服务器的时间预算吃光
+             */
+            constexpr int kBootstrapTimeoutMs = 1000;
+
             /** 权威服务器列表的缓存上限：权威服务器很少变动 */
             constexpr auto kMaxZoneCache = std::chrono::hours(1);
 
@@ -109,27 +115,77 @@ namespace WireGuard {
                                                           const std::vector<std::string> &bootstrapServers,
                                                           const TimePoint &deadline) {
             Zone zone;
-            // 依次向引导用的递归 DNS 查询，直到有人应答
-            const auto lookup = [&](const std::string &name, const uint16_t qtype, DNS::DnsMessage &out) {
-                for (const auto &server: bootstrapServers) {
+            // 超时过的引导 DNS：这次发现里不再问它（多半是不通，再问只是白等）
+            std::vector<bool> reachable(bootstrapServers.size(), true);
+
+            /**
+             * 向引导 DNS 依次查询，直到有人给出满足条件的应答
+             *
+             * 调用方把公共递归 DNS 排在前面、用户填的「解析DNS」排在最后；只认支持递归的服务器（RA=1）
+             * 给出的答案，并且不能只信头一台。用户填的可能是台权威服务器，它不做递归，问它不归自己管的
+             * 域名，回答五花八门且都不可信：有"域名不存在"，也有格式合法却指错的 NS 记录（实测阿里云的
+             * dns31.hichina.com 对 synology.me、baidu.com 都回 ns1/ns2.alidns.com，而那边并没有这些 zone）。
+             * 只看"应答里有没有 NS 记录"挡不住后面这种，所以要看 RA：真正的递归解析器回答时 RA=1。
+             */
+            const auto askUntilUsable = [&](const std::string &name, const uint16_t qtype,
+                                            const std::function<bool(const DNS::DnsMessage &)> &usable,
+                                            DNS::DnsMessage &out) {
+                for (size_t i = 0; i < bootstrapServers.size(); ++i) {
+                    if (!reachable[i]) {
+                        continue;
+                    }
                     const int remaining = remainingMs(deadline);
                     if (remaining <= 0) {
                         return false;
                     }
+                    const auto &server = bootstrapServers[i];
+                    const char *typeName = qtype == kTypeNS ? "NS" : recordName(qtype);
                     try {
-                        out = DNS::queryDnsServer(name, qtype, server, true, std::min(remaining, kStepTimeoutMs));
-                        return true;
+                        out = DNS::queryDnsServer(name, qtype, server, true,
+                                                 std::min(remaining, kBootstrapTimeoutMs));
                     } catch (const std::exception &e) {
+                        reachable[i] = false;
                         LOG_INFO("向 %{public}s 查 %{public}s 的 %{public}s 记录失败：%{public}s", server.c_str(),
-                                 name.c_str(), qtype == kTypeNS ? "NS" : recordName(qtype), e.what());
+                                 name.c_str(), typeName, e.what());
+                        continue;
+                    }
+                    if (usable(out)) {
+                        return true;
+                    }
+                    LOG_INFO(
+                        "向 %{public}s 查 %{public}s 的 %{public}s 记录：对方给不出可用的答案（RA=%{public}d RCODE=%{public}u），换一台问",
+                        server.c_str(), name.c_str(), typeName, out.recursionAvailable ? 1 : 0,
+                        static_cast<unsigned>(out.rcode));
+                }
+                return false;
+            };
+            // 只有支持递归的服务器（RA=1）给出的 NS 记录/地址才算数：权威服务器的回答不可信（见上）
+            const auto hasNameservers = [](const DNS::DnsMessage &message) {
+                if (!message.recursionAvailable) {
+                    return false;
+                }
+                for (const auto &record: message.answers) {
+                    if (record.type == kTypeNS && !record.target.empty()) {
+                        return true;
+                    }
+                }
+                return false;
+            };
+            const auto hasAddresses = [](const DNS::DnsMessage &message) {
+                if (!message.recursionAvailable) {
+                    return false;
+                }
+                for (const auto &record: message.answers) {
+                    if (record.hasAddress) {
+                        return true;
                     }
                 }
                 return false;
             };
 
             DNS::DnsMessage nsAnswer{};
-            if (!lookup(zoneName, kTypeNS, nsAnswer) || nsAnswer.rcode != 0) {
-                return zone; // 没人应答，或这个名字不存在：交给上一级
+            if (!askUntilUsable(zoneName, kTypeNS, hasNameservers, nsAnswer)) {
+                return zone; // 谁都说不出这个 zone 的 NS：交给上一级
             }
             std::vector<std::string> unresolved; // 应答里没带地址的 NS 名字
             uint32_t ttl = 0;
@@ -150,14 +206,11 @@ namespace WireGuard {
                     unresolved.push_back(record.target);
                 }
             }
-            if (zone.servers.empty() && unresolved.empty()) {
-                return zone; // 没有自己的 NS 记录：交给上一级
-            }
             for (const auto &name: unresolved) {
                 for (const uint16_t qtype: {kTypeA, kTypeAAAA}) {
                     DNS::DnsMessage addresses{};
-                    if (!lookup(name, qtype, addresses)) {
-                        break;
+                    if (!askUntilUsable(name, qtype, hasAddresses, addresses)) {
+                        continue; // 这一族谁都没给出地址：换另一族
                     }
                     for (const auto &record: addresses.answers) {
                         if (record.type == qtype && record.hasAddress) {
@@ -173,6 +226,11 @@ namespace WireGuard {
             std::stable_sort(zone.servers.begin(), zone.servers.end(), [](const IPAddress &a, const IPAddress &b) {
                 return a.family == IPAddress::IPv4 && b.family != IPAddress::IPv4;
             });
+            // 多个 NS 名字可能落在同一批地址上：去掉重复的
+            zone.servers.erase(
+                std::unique(zone.servers.begin(), zone.servers.end(),
+                            [](const IPAddress &a, const IPAddress &b) { return a == b; }),
+                zone.servers.end());
             const auto cacheSeconds =
                 std::min<std::chrono::seconds>(std::chrono::seconds(std::max(ttl, 60U)), kMaxZoneCache);
             zone.expiresAt = Clock::now() + cacheSeconds;

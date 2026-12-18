@@ -23,6 +23,7 @@
  */
 #include "gtest/gtest.h"
 #include "tools/dns_authority.h"
+#include "tools/peer_domain.h"
 #include "tools/wg_dns.h"
 
 
@@ -252,6 +253,7 @@ TEST(DNS, parseDnsMessageReadsNsAnswerAndGlue) {
     ASSERT_TRUE(WireGuard::DNS::parseDnsMessage(resp, 0x1234, message));
     EXPECT_TRUE(message.isResponse);
     EXPECT_FALSE(message.authoritativeAnswer); // 递归 DNS 的应答不带 AA
+    EXPECT_TRUE(message.recursionAvailable); // 递归 DNS 支持递归：RA=1
     EXPECT_EQ(message.rcode, 0);
 
     ASSERT_EQ(message.answers.size(), static_cast<size_t>(1));
@@ -277,6 +279,7 @@ TEST(DNS, parseDnsMessageReadsAuthoritativeAnswerFlags) {
     WireGuard::DNS::DnsMessage message{};
     ASSERT_TRUE(WireGuard::DNS::parseDnsMessage(resp, 0x0001, message));
     EXPECT_TRUE(message.authoritativeAnswer);
+    EXPECT_FALSE(message.recursionAvailable); // 权威服务器不做递归：RA=0
     EXPECT_FALSE(message.truncation);
     EXPECT_EQ(firstAddressText(message, 1), "203.0.113.85");
     EXPECT_EQ(firstAddressText(message, 28), ""); // 没有 AAAA
@@ -404,17 +407,49 @@ TEST(DnsAuthority, LiveAuthoritativeAnswerIsOneOfThePublicRecords) {
     EXPECT_TRUE(listed) << authoritative.toIpStr();
 }
 
-TEST(DnsAuthority, LiveAuthoritativeResolvesDdnsDomain) {
-    // DDNS 域名：先问自己这一级（没有 NS），再问到 synology.me，随后向它的权威服务器要地址
+TEST(DnsAuthority, LiveAuthoritativeWalksUpToTheRegistrableZone) {
+    // 主机名不是 zone 顶点：先问自己这一级（没有 NS），再问到 baidu.com，随后向它的权威服务器要地址；
+    // www.baidu.com 还是跨 zone 的 CNAME（目标在 a.shifen.com）。权威服务器都在境内，这条用例不依赖境外线路
     const WireGuard::IPAddress address = WireGuard::Tools::sharedAuthoritativeDns().resolve(
-        "leojay.synology.me", WireGuard::IPAddress::IPv4, {"223.5.5.5", "119.29.29.29"});
+        "www.baidu.com", WireGuard::IPAddress::IPv4, {"223.5.5.5", "119.29.29.29"});
     EXPECT_EQ(address.family, WireGuard::IPAddress::IPv4);
     EXPECT_NE(address.ip.ipv4, 0U);
-    EXPECT_FALSE(address.toIpStr().empty());
+    EXPECT_FALSE(WireGuard::Tools::isPrivateIpv4(address));
 }
 
 TEST(DnsAuthority, LiveAuthoritativeRejectsUnknownDomain) {
     EXPECT_THROW(WireGuard::Tools::sharedAuthoritativeDns().resolve("no-such-host.invalid",
                                                                     WireGuard::IPAddress::IPv4, {"223.5.5.5"}),
                  std::exception);
+}
+
+// ===== 真实网络：把权威服务器误当「解析DNS」填进去（依赖外网） =====
+//
+// 阿里云给域名 leojay.site 分配的 DNS 服务器是 dns31/dns32.hichina.com。它们是这个域名的权威服务器，
+// 不是递归 DNS：问它们不归自己管的域名，一律回"域名不存在"。
+
+TEST(DNS, LiveAuthoritativeOnlyServerCannotResolveForeignNames) {
+    // 拿它当解析 DNS 去查别的域名：得不到地址
+    EXPECT_THROW(WireGuard::DNS::readDomainToIpFromDnsServer("www.baidu.com", WireGuard::DNS::IPV4,
+                                                             "dns31.hichina.com"),
+                 std::exception);
+}
+
+TEST(DnsAuthority, LiveAuthoritativeOnlyServerMayServeAStaleZone) {
+    // 更糟的情况：阿里云的权威服务器手里还留着 synology.me 的旧 zone，并以权威身份作答——
+    // 说权威是 ns1/ns2.alidns.com，而那边对 Synology DDNS 的子域名一律回"不存在"。
+    // 公共递归 DNS 按上级委派走（权威是 ddns-ns*.quickconnect.to），不会被带偏；直接问它才会。
+    // 所以只拿它当引导去查这类域名，结果就是"域名不存在"，而不是真正的地址
+    WireGuard::Tools::AuthoritativeDns dns;
+    EXPECT_THROW(dns.resolve("leojay.synology.me", WireGuard::IPAddress::IPv4, {"dns31.hichina.com"}),
+                 std::exception);
+}
+
+TEST(DnsAuthority, LiveDiscoveryIsNotDerailedByAuthoritativeOnlyBootstrap) {
+    // 引导列表里混进一台权威服务器，哪怕它排在最前：找不到 NS 就换下一台问，不被它的"不存在"带偏
+    WireGuard::Tools::AuthoritativeDns dns;
+    const WireGuard::IPAddress address = WireGuard::Tools::sharedAuthoritativeDns().resolve(
+        "www.baidu.com", WireGuard::IPAddress::IPv4, {"dns31.hichina.com", "223.5.5.5", "119.29.29.29"});
+    EXPECT_EQ(address.family, WireGuard::IPAddress::IPv4);
+    EXPECT_NE(address.ip.ipv4, 0U);
 }

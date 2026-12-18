@@ -75,7 +75,8 @@ namespace WireGuard {
          */
         struct DnsMessage {
             bool isResponse = false; // QR
-            bool authoritativeAnswer = false; // AA：应答来自权威服务器
+            bool authoritativeAnswer = false; // AA：应答来自权威服务器（它管这个域名所在的 zone）
+            bool recursionAvailable = false; // RA：对方支持递归，是台可以替别人查域名的解析器
             bool truncation = false; // TC：报文被截断
             uint8_t rcode = 0; // 0=成功，3=域名不存在
             std::vector<DnsRecord> answers;

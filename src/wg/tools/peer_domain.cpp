@@ -208,9 +208,12 @@ namespace WireGuard {
                                     const DomainResolver &resolver, DomainResolveReport &report) {
             report = DomainResolveReport{};
 
-            // 发现权威服务器时的引导 DNS：先问用户填的，再问公网的
-            std::vector<std::string> bootstrapServers = resolver.dnsServers;
-            bootstrapServers.insert(bootstrapServers.end(), resolver.publicServers.begin(), resolver.publicServers.end());
+            // 发现权威服务器时的引导 DNS：公共递归 DNS 排最前，用户填的放最后。
+            // 公共递归 DNS 按上级委派查找，答案可靠；用户填的可能是台权威服务器，手里也许还留着
+            // 别的域名的旧 zone（实测阿里云的 dns31.hichina.com 对 synology.me 就是），不能先问它。
+            // 公共的都答不上来（如内网专用域名、公共 DNS 不通的网络）时再问用户填的
+            std::vector<std::string> bootstrapServers = resolver.publicServers;
+            bootstrapServers.insert(bootstrapServers.end(), resolver.dnsServers.begin(), resolver.dnsServers.end());
 
             // 直查来源按优先级排列：配置的 DNS 在前（按填写顺序），权威服务器在后
             std::vector<std::string> names;

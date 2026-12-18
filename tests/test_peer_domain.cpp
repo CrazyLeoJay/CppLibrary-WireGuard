@@ -410,14 +410,15 @@ namespace {
         EXPECT_EQ(fake.systemCalls.load(), 2); // IPv4、IPv6 各试一次
     }
 
-    TEST(PeerDomainTest, AuthoritativeIsBootstrappedByConfiguredDnsThenPublicServers) {
-        // 发现权威服务器要查 NS：先问用户填的 DNS，再问公网 DNS
+    TEST(PeerDomainTest, AuthoritativeIsBootstrappedByPublicServersThenConfiguredDns) {
+        // 发现权威服务器要查 NS：先问公共递归 DNS，用户填的放最后。
+        // 用户填的可能是台权威服务器，答案不可靠（实测阿里云的 dns31.hichina.com 留着 synology.me 的旧 zone）
         FakeResolver fake;
         fake.enableAuthoritative = true;
         DomainResolver resolver = fake.make();
         resolver.dnsServers = {"198.51.100.1"};
         resolvePeerDomain("peer.test", DnsPrefer::PREFER_IPV4, DnsScope::PREFER_WAN, resolver);
-        EXPECT_EQ(fake.authoritativeBootstraps, "198.51.100.1,223.5.5.5,119.29.29.29");
+        EXPECT_EQ(fake.authoritativeBootstraps, "223.5.5.5,119.29.29.29,198.51.100.1");
         ASSERT_TRUE(systemCallsSettled(fake, 1));
     }
 
