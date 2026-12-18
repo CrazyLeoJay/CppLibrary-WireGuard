@@ -62,9 +62,14 @@ namespace WireGuard {
              *
              * 应答里只有 CNAME 而没有目标地址时（目标在别的 zone），对目标名重新查询，最多 3 跳。
              *
+             * 发现权威服务器要查 NS 记录，这一步交给引导 DNS：依次询问，直到有人给出可用的应答。
+             * 只认支持递归的服务器（RA=1）给出的答案。引导列表里混进权威服务器也没关系——
+             * 用户填的「解析DNS」可能是台权威服务器（如阿里云给域名的 dns31.hichina.com），
+             * 问它不归自己管的域名，它会回"不存在"，甚至回一条指错方向的 NS 记录；这些都不采信。
+             *
              * @param domain 域名
              * @param addressFamily 要 IPv4 还是 IPv6 地址
-             * @param bootstrapServers 发现权威服务器时用来查 NS 记录的递归 DNS，依次尝试直到有人应答
+             * @param bootstrapServers 用来查 NS 记录的引导 DNS，依次尝试。公共递归 DNS 排在前面最稳妥
              * @throws 没有权威服务器、全部不应答、域名不存在、没有该族地址、超过时间预算时抛出异常
              */
             IPAddress resolve(const std::string &domain, IPAddress::Family addressFamily,
