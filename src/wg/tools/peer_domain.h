@@ -79,6 +79,12 @@ namespace WireGuard {
                    (a == 172 && b >= 16 && b <= 31);
         }
 
+        /** 权威服务器的应答：地址，以及是哪台权威服务器给的 */
+        struct AuthoritativeAnswer {
+            IPAddress address;
+            std::string server; // 应答的权威服务器的地址文本；不知道时为空
+        };
+
         /**
          * 域名解析器：实际查询由调用方注入
          * 生产环境见 makeSystemDomainResolver；测试注入假实现，不依赖网络
@@ -95,8 +101,8 @@ namespace WireGuard {
              * 向域名的权威服务器直查；查询失败抛异常。未设置表示这个来源不可用。
              * 第三个参数是发现权威服务器时用来查 NS 记录的引导 DNS，依次尝试
              */
-            std::function<IPAddress(const std::string &domain, IPAddress::Family family,
-                                    const std::vector<std::string> &bootstrapServers)> authoritative;
+            std::function<AuthoritativeAnswer(const std::string &domain, IPAddress::Family family,
+                                              const std::vector<std::string> &bootstrapServers)> authoritative;
             /**
              * 用户为这个端点填写的解析 DNS，按填写顺序依次尝试；可以为空。
              * 每项可以是 IP，也可以是域名（域名要先经系统解析器得到地址，依赖系统解析可用）
@@ -104,9 +110,9 @@ namespace WireGuard {
             std::vector<std::string> dnsServers;
         };
 
-        /** 一次解析的来源信息（日志用） */
+        /** 一次解析的来源信息（日志与「解析测试」的界面用） */
         struct DomainResolveReport {
-            /** 采用的来源：配置DNS(地址)、权威、系统、公网DNS(地址) */
+            /** 采用的来源：配置DNS(地址)、权威(应答的服务器)、系统、公网DNS(地址) */
             std::string source;
             /** 其余来源给出的、与采用地址不同的答案 */
             std::vector<std::string> others;
@@ -146,15 +152,16 @@ namespace WireGuard {
         /**
          * 只向域名的权威服务器查询，不经过任何递归 DNS 与系统解析器
          * 「解析测试」用：与系统解析的结果并排展示，一眼看出是不是缓存滞后
+         * 地址族偏好与完整解析流程里的权威来源一致，这样这一行展示的就是流程里那一路会拿到的结果
          *
          * @param domain 域名
-         * @param preferIpv6 true=先要 IPv6、要不到再要 IPv4；false=先要 IPv4
-         * @param bootstrapServers 发现权威服务器时用来查 NS 记录的 DNS，依次尝试
-         * @return 权威服务器给出的地址
+         * @param prefer 地址族偏好（与 PeerConfig::dnsPrefer 同一取值）
+         * @param bootstrapServers 发现权威服务器时用来查 NS 记录的引导 DNS，依次尝试
+         * @return 权威服务器给出的地址，以及是哪台给的
          * @throws 没有权威服务器、域名不存在、没有地址时抛出异常
          */
-        IPAddress resolvePeerDomainAuthoritative(const std::string &domain, bool preferIpv6,
-                                                 const std::vector<std::string> &bootstrapServers);
+        AuthoritativeAnswer resolvePeerDomainAuthoritative(const std::string &domain, DnsPrefer prefer,
+                                                           const std::vector<std::string> &bootstrapServers);
 
         /**
          * 域名重解析的触发策略（纯状态机，时钟由调用方传入）

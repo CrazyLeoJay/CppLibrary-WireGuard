@@ -68,6 +68,7 @@ namespace {
     using WireGuard::Tools::DomainResolvePolicy;
     using WireGuard::Tools::DomainResolveReport;
     using WireGuard::Tools::DomainResolver;
+    using WireGuard::Tools::AuthoritativeAnswer;
     using WireGuard::Tools::canDropHandshakeIndex;
     using WireGuard::Tools::isPrivateIpv4;
     using WireGuard::Tools::resolvePeerDomain;
@@ -110,6 +111,8 @@ namespace {
          */
         bool enableAuthoritative = false;
         std::atomic<bool> authoritativeThrows{false};
+        /** 假装应答的权威服务器（文档保留地址）；报告里的来源名会带上它 */
+        std::string authoritativeServer = "203.0.113.53";
         /** 权威直查最近一次收到的引导 DNS（逗号连接），只在解析结束后读取 */
         std::string authoritativeBootstraps;
         /** 调用记录（互斥保护）。有并发来源时顺序不确定，只断言次数或成员 */
@@ -173,7 +176,7 @@ namespace {
                     if (fails) {
                         throw std::runtime_error("authoritative fail");
                     }
-                    return authoritativeAnswer;
+                    return AuthoritativeAnswer{authoritativeAnswer, authoritativeServer};
                 };
             }
             resolver.publicServers = {"223.5.5.5", "119.29.29.29"};
@@ -353,12 +356,14 @@ namespace {
         };
         resolver.authoritative = [](const std::string &, const IPAddress::Family,
                                    const std::vector<std::string> &) {
-            return ip("203.0.113.30"); // 权威：新地址
+            // 权威：新地址；顺带报出是哪台权威服务器应答的
+            return AuthoritativeAnswer{ip("203.0.113.30"), "203.0.113.53"};
         };
         DomainResolveReport report;
         EXPECT_EQ(resolvePeerDomain("peer.test", DnsPrefer::PREFER_IPV4, DnsScope::PREFER_WAN, resolver, report).toIpStr(),
                   "203.0.113.30");
-        EXPECT_EQ(report.source, "权威");
+        // 报告里的来源名带上应答的服务器：界面和日志据此标出「用的是哪个 DNS 服务」
+        EXPECT_EQ(report.source, "权威(203.0.113.53)");
         EXPECT_EQ(report.others, std::vector<std::string>({"系统=203.0.113.10"}));
         EXPECT_TRUE(report.failures.empty());
     }
@@ -373,7 +378,7 @@ namespace {
         DomainResolveReport report;
         EXPECT_EQ(resolvePeerDomain("peer.test", DnsPrefer::PREFER_IPV4, DnsScope::PREFER_WAN, resolver, report).toIpStr(),
                   "203.0.113.30");
-        EXPECT_EQ(report.source, "权威");
+        EXPECT_EQ(report.source, "权威(203.0.113.53)");
         ASSERT_EQ(report.failures.size(), static_cast<size_t>(1));
         EXPECT_EQ(fake.authoritativeCalls.load(), 1);
         ASSERT_TRUE(systemCallsSettled(fake, 1));
@@ -449,7 +454,7 @@ namespace {
         };
         resolver.authoritative = [](const std::string &, const IPAddress::Family,
                                     const std::vector<std::string> &) {
-            return ip("203.0.113.30");
+            return AuthoritativeAnswer{ip("203.0.113.30"), ""};
         };
         resolver.dnsServers = {"198.51.100.1"};
         resolver.publicServers = {"223.5.5.5", "119.29.29.29"};
@@ -523,7 +528,7 @@ namespace {
             return ip(kPublicIp);
         };
         resolver.authoritative = [](const std::string &, const IPAddress::Family, const std::vector<std::string> &) {
-            return ip("203.0.113.30");
+            return AuthoritativeAnswer{ip("203.0.113.30"), ""};
         };
         DomainResolveReport report;
         const auto start = std::chrono::steady_clock::now();
