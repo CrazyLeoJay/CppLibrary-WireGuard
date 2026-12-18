@@ -23,7 +23,7 @@ import PeerEditConfig from 'wg_tunnel/src/main/ets/model/entity/PeerEditConfig';
 import ClientEditConfig from 'wg_tunnel/src/main/ets/model/entity/ClientEditConfig';
 import Tools from 'wg_tunnel/src/main/ets/tools/tools';
 import WGAppException from 'wg_tunnel/src/main/ets/error/WGAppException';
-import { IPAddress, IPAddressArea, SiteUrlType, WGConfPeer, WGDBConf, getDnsMode, getDnsScope, parseResolveDnsServers, AppFilterMode, AppFilterItem, AppFilterMeta, resolveAppFilterMode, WGSettingsPrefs } from 'wg_tunnel';
+import { IPAddress, IPAddressArea, SiteUrlType, WGConfPeer, WGDBConf, getDnsMode, getDnsScope, ResolveDnsEntry, ResolveDnsEntryType, classifyResolveDnsServers, invalidResolveDnsMessage, AppFilterMode, AppFilterItem, AppFilterMeta, resolveAppFilterMode, WGSettingsPrefs } from 'wg_tunnel';
 import WGEditConfigParams from '../entity/WGEditConfigParams';
 
 const systemPasteboard: pasteboard.SystemPasteboard = pasteboard.getSystemPasteboard();
@@ -467,19 +467,19 @@ export default class WGNewConfigViewModel {
   }
 
   /**
-   * 读取并校验对端填写的解析 DNS：英文逗号分隔的 IPv4/IPv6
+   * 读取并校验对端填写的解析 DNS：英文逗号分隔的 IPv4/IPv6 或域名
+   * 域名要先经系统解析器得到地址（所以系统解析不通时用不上），界面另有提示，这里只管合不合法
    * @returns 地址列表；没有填写返回 undefined
-   * @throws 有不合法的地址时抛出
+   * @throws 有不合法的项时抛出
    */
   private async readResolveDnsServers(config: PeerEditConfig): Promise<string[] | undefined> {
-    const servers = parseResolveDnsServers(config.resolveDnsServers);
-    for (const it of servers) {
-      const isIpv4 = await WireGuard.Tools.isIpv4(it);
-      if (!isIpv4 && !(await WireGuard.Tools.isIpv6(it))) {
-        throw new WGAppException(`DNS 地址 (${it}) 不合法，必须是合法的IPv4或IPv6地址`);
+    const entries: ResolveDnsEntry[] = await classifyResolveDnsServers(config.resolveDnsServers);
+    for (const it of entries) {
+      if (it.type === ResolveDnsEntryType.INVALID) {
+        throw new WGAppException(invalidResolveDnsMessage(it.text));
       }
     }
-    return servers.length > 0 ? servers : undefined;
+    return entries.length > 0 ? entries.map((it) => it.text) : undefined;
   }
 
   private async checkForPeer(config: PeerEditConfig): Promise<WGConfPeer> {

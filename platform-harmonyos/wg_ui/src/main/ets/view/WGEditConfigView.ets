@@ -550,14 +550,22 @@ struct PeerEditCardView {
           .width('100%')
 
           // 为这个域名填写的解析 DNS：连接时优先向它直查（不经过系统 DNS 缓存），
-          // 留空则只直查域名的权威服务器
+          // 留空则只直查域名的权威服务器。可以填 IP 或域名；填域名时下面会提醒它依赖系统解析
           WgCardTextInput({
             inputValue: this.data.resolveDnsServers!!,
             inputId: `resolveDns_${this.index}`,
             tag: "解析DNS",
-            placeholder: "（可选，多个用英文逗号分隔）",
+            placeholder: "（可选，IP 或域名，逗号分隔）",
             inputFilter: this.vm.inputRegex.dns,
           })
+          if (this.data.resolveDnsCheckMessage.length > 0) {
+            Text(this.data.resolveDnsCheckMessage)
+              .fontColor(this.data.resolveDnsCheckIsError
+                ? $r('app.color.wg_status_error') : $r('sys.color.font_secondary'))
+              .fontSize('12fp')
+              .width('100%')
+              .layoutGravity(LocalizedAlignment.START)
+          }
         }
         .width('100%')
 

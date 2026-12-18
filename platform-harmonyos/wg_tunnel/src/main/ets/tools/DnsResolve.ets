@@ -298,6 +298,63 @@ export function parseResolveDnsServers(input: string): string[] {
   return input.split(',').map((it) => it.trim()).filter((it) => it.length > 0);
 }
 
+/** 「解析DNS」输入框里一项的类型 */
+export enum ResolveDnsEntryType {
+  IPV4 = 0,
+  IPV6 = 1,
+  DOMAIN = 2,
+  INVALID = 3,
+}
+
+/** 「解析DNS」输入框里的一项 */
+export interface ResolveDnsEntry {
+  text: string; // 去掉首尾空白后的原文
+  type: ResolveDnsEntryType;
+}
+
+/**
+ * 读取「解析DNS」输入框的内容并逐项分类
+ *
+ * 每项可以是 IPv4、IPv6 或域名。域名要先经系统解析器得到它的地址再去查询：
+ * 系统解析不通时（如 VPN 的 DNS 要经过不通的隧道）这台 DNS 就用不上，所以界面上会提醒。
+ * 另外只支持普通 DNS（UDP 53）：DoH/DoT 专用的域名（如 doh.pub、dot.pub）填了也查不到。
+ *
+ * @param input 输入框原文（英文逗号分隔）
+ * @returns 逐项的分类，顺序与输入一致
+ */
+export async function classifyResolveDnsServers(input: string): Promise<ResolveDnsEntry[]> {
+  const result: ResolveDnsEntry[] = []
+  for (const text of parseResolveDnsServers(input)) {
+    let type: ResolveDnsEntryType = ResolveDnsEntryType.INVALID
+    if (await native.isIpv4(text)) {
+      type = ResolveDnsEntryType.IPV4
+    } else if (await native.isIpv6(text)) {
+      type = ResolveDnsEntryType.IPV6
+    } else if (await native.isValidDomain(text)) {
+      type = ResolveDnsEntryType.DOMAIN
+    }
+    result.push({ text: text, type: type } as ResolveDnsEntry)
+  }
+  return result
+}
+
+/** 「解析DNS」里有一项不合法时的报错文案 */
+export function invalidResolveDnsMessage(entry: string): string {
+  return `DNS 地址 (${entry}) 不合法，必须是合法的IPv4、IPv6地址或域名`
+}
+
+/**
+ * 输入里有域名时给出提示；没有域名返回空串
+ * @param entries classifyResolveDnsServers 的结果（不含不合法项）
+ */
+export function domainResolveDnsHint(entries: ResolveDnsEntry[]): string {
+  const domains: string[] = entries.filter((it) => it.type === ResolveDnsEntryType.DOMAIN).map((it) => it.text)
+  if (domains.length === 0) {
+    return ''
+  }
+  return `${domains.join(', ')} 是域名：要先靠系统解析得到它的地址，系统解析不通时用不上，能填 IP 就填 IP`
+}
+
 /**
  * 按解析偏好返回目标地址族
  * @param mode 解析偏好

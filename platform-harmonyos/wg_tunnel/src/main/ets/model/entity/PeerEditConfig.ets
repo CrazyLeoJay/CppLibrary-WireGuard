@@ -15,7 +15,7 @@
  *
  */
 import { LLog, DnsResolveMode, DnsScope, SiteUrlType, WebSitePoint, WireGuard } from '../../../../../Index';
-import { dnsResolveByMode, formatDnsError, getDnsMode, getDnsScope, getResolveDnsServers, parseResolveDnsServers, resolveAuthoritative, systemDnsResolveAll, wantIpv6ByMode } from '../../tools/DnsResolve';
+import { dnsResolveByMode, formatDnsError, getDnsMode, getDnsScope, getResolveDnsServers, parseResolveDnsServers, resolveAuthoritative, systemDnsResolveAll, wantIpv6ByMode, ResolveDnsEntry, ResolveDnsEntryType, classifyResolveDnsServers, domainResolveDnsHint, invalidResolveDnsMessage } from '../../tools/DnsResolve';
 import { AddressType } from '../ParamsRegex';
 import { UIContext } from '@kit.ArkUI';
 
@@ -47,8 +47,11 @@ export default class PeerEditConfig {
 
   @Trace dnsMode: DnsResolveMode = DnsResolveMode.PREFER_IPV4; // 解析偏好（四选一）
   @Trace dnsScope: DnsScope = DnsScope.PREFER_WAN; // 解析范围：优先广域网/优先本地
-  @Trace resolveDnsServers: string = ""; // 为域名填写的解析 DNS（IPv4/IPv6，英文逗号分隔；留空=只直查权威服务器）
+  @Trace resolveDnsServers: string = ""; // 为域名填写的解析 DNS（IPv4/IPv6/域名，英文逗号分隔；留空=只直查权威服务器）
+  @Trace resolveDnsCheckMessage: string = ""; // 「解析DNS」输入框下方的提示：填了域名时提醒它依赖系统解析
+  @Trace resolveDnsCheckIsError: boolean = false; // 提示是不是"不合法"的错误
   @Trace dnsTestResult: string = ""; // DNS解析测试结果
+  private resolveDnsCheckSeq: number = 0; // 提示检查的序号：输入连续变化时只采用最后一次的结果
 
   // 允许访问的IP规则（英文逗号拆分为IPv4/IPv6段数组）
   get allowedIps(): string[] {
@@ -92,6 +95,31 @@ export default class PeerEditConfig {
     const type = WireGuard.regex.peerAddressCheck(this.address)
     this.addressCheckMessage = type.message
     this.addressVerify = type.verify
+  }
+
+  @Monitor("resolveDnsServers")
+  listenerResolveDnsChange() {
+    this.refreshResolveDnsHint()
+  }
+
+  /**
+   * 重新检查「解析DNS」的内容并刷新提示
+   * 填了域名时提醒它依赖系统解析，有不合法的项时直接标出来；保存时另有同样的校验
+   */
+  async refreshResolveDnsHint(): Promise<void> {
+    const seq = ++this.resolveDnsCheckSeq
+    const entries: ResolveDnsEntry[] = await classifyResolveDnsServers(this.resolveDnsServers)
+    if (seq !== this.resolveDnsCheckSeq) {
+      return // 输入又变了，以最后一次为准
+    }
+    const invalid: ResolveDnsEntry | undefined = entries.find((it) => it.type === ResolveDnsEntryType.INVALID)
+    if (invalid !== undefined) {
+      this.resolveDnsCheckIsError = true
+      this.resolveDnsCheckMessage = invalidResolveDnsMessage(invalid.text)
+      return
+    }
+    this.resolveDnsCheckIsError = false
+    this.resolveDnsCheckMessage = domainResolveDnsHint(entries)
   }
 
   /**

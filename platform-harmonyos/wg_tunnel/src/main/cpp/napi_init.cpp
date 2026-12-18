@@ -398,6 +398,14 @@ static void ResolveDomainExecute(napi_env env, void *data) {
                 LOG_WARN("resolveDomain: domain=%{public}s 另有来源给出不同地址：%{public}s", work->domain.c_str(),
                          other.c_str());
             }
+            // 没有给出结果的来源及原因（如填写的 DNS 是域名却解析不出来、对方不提供普通 DNS）
+            for (const auto &failure: report.failures) {
+                LOG_INFO("resolveDomain: domain=%{public}s 没有结果的来源：%{public}s", work->domain.c_str(),
+                         failure.c_str());
+            }
+            if (!report.note.empty()) {
+                LOG_INFO("resolveDomain: domain=%{public}s：%{public}s", work->domain.c_str(), report.note.c_str());
+            }
         }
         work->address = address.toIpStr();
     } catch (const std::exception &e) {

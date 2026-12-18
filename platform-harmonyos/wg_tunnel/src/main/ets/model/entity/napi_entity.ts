@@ -36,7 +36,7 @@ export interface PeerConfig {
   domain?: string; // 对端域名
   dnsMode?: DnsResolveMode; // 域名解析偏好
   dnsScope?: DnsScope; // 域名解析范围
-  resolveDnsServers?: string[]; // 为该域名填写的解析 DNS（直查，不经过系统 DNS 缓存）
+  resolveDnsServers?: string[]; // 为该域名填写的解析 DNS（IP 或域名；直查，不经过系统 DNS 缓存）
 }
 
 /**
