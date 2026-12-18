@@ -116,7 +116,7 @@ export async function dnsResolveByMode(domain: string, mode: DnsResolveMode,
  * 只向域名的权威服务器查询（「解析测试」用：与本地解析的结果并排展示，一眼看出是否缓存滞后）
  * @param domain 域名
  * @param mode 解析偏好：决定先要 IPv4 还是 IPv6
- * @param dnsServers 为该域名填写的解析 DNS：发现权威服务器时先问它们
+ * @param dnsServers 为该域名填写的解析 DNS：发现权威服务器时排在公共 DNS 之后询问
  * @returns 解析后的IP字符串（IPv6 不带方括号）
  * @throws 查询失败抛出异常
  */

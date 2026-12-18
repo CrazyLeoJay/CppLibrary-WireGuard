@@ -379,10 +379,11 @@ static void ResolveDomainExecute(napi_env env, void *data) {
     try {
         WireGuard::IPAddress address{};
         if (work->authoritativeOnly) {
-            // 发现权威服务器要查 NS：先问用户填的 DNS，再问公网 DNS
-            std::vector<std::string> bootstrapServers = work->dnsServers;
-            bootstrapServers.push_back("223.5.5.5");
-            bootstrapServers.push_back("119.29.29.29");
+            // 发现权威服务器要查 NS：公共递归 DNS 排最前，用户填的放最后。
+            // 用户填的可能是台权威服务器（如把阿里云给域名的 dns31.hichina.com 填了进来），
+            // 它不做递归、答案不可信；核心只采信支持递归的服务器给出的答案
+            std::vector<std::string> bootstrapServers = {"223.5.5.5", "119.29.29.29"};
+            bootstrapServers.insert(bootstrapServers.end(), work->dnsServers.begin(), work->dnsServers.end());
             address = WireGuard::Tools::resolvePeerDomainAuthoritative(work->domain, work->preferIpv6, bootstrapServers);
             LOG_INFO("resolveDomainAuthoritative: domain=%{public}s resolved=%{public}s", work->domain.c_str(),
                      address.toIpStr().c_str());

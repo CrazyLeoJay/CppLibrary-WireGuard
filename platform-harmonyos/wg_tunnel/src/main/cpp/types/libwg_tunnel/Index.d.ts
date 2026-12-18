@@ -92,7 +92,7 @@ export function resolveDomain(domain: string, dnsMode: number, dnsScope: number,
  *
  * @param domain 域名
  * @param preferIpv6 是否先要 IPv6（要不到再要 IPv4）
- * @param dnsServers 发现权威服务器时优先询问的 DNS；没有填传空数组
+ * @param dnsServers 为该域名填写的解析 DNS；发现权威服务器时排在公共 DNS 之后询问。没有填传空数组
  * @returns 权威服务器给出的地址（IPv6 带方括号）；查询失败时 reject
  */
 export function resolveDomainAuthoritative(domain: string, preferIpv6: boolean, dnsServers: string[]): Promise<string>;
