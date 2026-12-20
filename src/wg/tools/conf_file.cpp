@@ -444,22 +444,28 @@ namespace WireGuard {
         }
 
         /**
-         * 没有换行的配置还原成多行：在每个段头和每个「键名 =」前补换行
+         * 没有换行的配置还原成多行：在每个段头和每个已知键名前补换行
          *
          * 从二维码或聊天窗口复制出来的配置，换行常被替换成空格，整份内容成了一行；
          * 按行解析时一行都识别不出，最后报「PrivateKey 不能为空」。
          * 只在内容里没有换行符（结尾的除外）时处理——这种输入原本必然解析失败，
          * 还原不会影响任何能正常解析的配置。
          *
-         * 段头前有没有空白都可以；键名前必须有空白，否则它和前一个值连在一起，无从区分。
-         * # 注释延伸到下一个补换行的位置为止。
+         * 只认已知键名，不能见「词 =」就切：base64 密钥不含 + 和 / 时，整个密钥值正好是
+         * 「一串字母数字加 =」，会被当成下一个键名切走。段头前有没有空白都可以；键名前必须有空白，
+         * 否则它和前一个值连在一起，无从区分。# 注释延伸到下一个补换行的位置为止。
          */
         std::string restoreLineBreaks(const std::string &content) {
             const std::string body = trim(content);
             if (body.find('\n') != std::string::npos || body.find('\r') != std::string::npos) {
                 return content;
             }
-            std::regex boundary(R"((\s*\[[A-Za-z]+\]|\s+[A-Za-z][A-Za-z0-9]*[ \t]*=))");
+            // 键名表：本应用解析的键，加 wg-quick 的键（FwMark/Table/PreUp/PostUp/PreDown/PostDown/SaveConfig，导入时忽略）
+            std::regex boundary(
+                R"((\s*\[[A-Za-z]+\]|\s+(?:PrivateKey|PublicKey|PresharedKey|AllowedIPs|Endpoint|PersistentKeepalive|)"
+                R"(Address|DNS|ListenPort|MTU|FwMark|Table|PreUp|PostUp|PreDown|PostDown|SaveConfig|)"
+                R"(ExcludedApplications|IncludedApplications|ConfigName)[ \t]*=))",
+                std::regex::icase);
             return std::regex_replace(content, boundary, "\n$1");
         }
 

@@ -198,22 +198,27 @@ TEST(conf_corpus, leading_zero_key_byte_is_not_empty) {
 }
 
 // 修复项：没有换行的单行配置（从二维码/聊天窗口复制时换行被替换成空格）还原后解析，
-// 结果与多行原文一致；结尾带不带换行符、带 LF 还是 CRLF 都一样
+// 结果与多行原文一致；结尾带不带换行符、带 LF 还是 CRLF 都一样。
+// 密钥特意取不含 + 和 / 的：这种密钥值整个是「字母数字加 =」，见「词 =」就切会把私钥切没
 TEST(conf_corpus, single_line_conf_parses_same_as_multiline) {
     const std::string multiLine =
         "[Interface]\n"
-        "PrivateKey = CKvZGm8S0HoQUwvUIsZ8wd39Bqt/5Z5vaJNuKX4LHGI=\n"
+        "PrivateKey = CKvZGm8S0HoQUwvUIsZ8wd39Bqt55Z5vaJNuKX4LHGI=\n"
         "Address = 10.0.0.2/24, fd00::2/64\n"
+        "MTU = 1420\n"
+        "Table = off\n"
         "\n"
         "[Peer]\n"
-        "PublicKey = sMDHZrFHvyZKaYe1NYCy9+r2iR2DSQlcIFVFpeAh32A=\n"
+        "PublicKey = sMDHZrFHvyZKaYe1NYCy9xr2iR2DSQlcIFVFpeAh32A=\n"
+        "PresharedKey = tLkx9Qw3mR7pZ2vN8bY4cJ6hD0fS5aGeuXoEiWrMKsQ=\n"
         "AllowedIPs = 0.0.0.0/0, ::/0\n"
         "Endpoint = [2001:db8::1]:51820\n"
         "PersistentKeepalive = 25\n";
     const std::string singleLine =
-        "[Interface] PrivateKey = CKvZGm8S0HoQUwvUIsZ8wd39Bqt/5Z5vaJNuKX4LHGI= "
-        "Address = 10.0.0.2/24, fd00::2/64 "
-        "[Peer] PublicKey = sMDHZrFHvyZKaYe1NYCy9+r2iR2DSQlcIFVFpeAh32A= "
+        "[Interface] PrivateKey = CKvZGm8S0HoQUwvUIsZ8wd39Bqt55Z5vaJNuKX4LHGI= "
+        "Address = 10.0.0.2/24, fd00::2/64 MTU = 1420 Table = off "
+        "[Peer] PublicKey = sMDHZrFHvyZKaYe1NYCy9xr2iR2DSQlcIFVFpeAh32A= "
+        "PresharedKey = tLkx9Qw3mR7pZ2vN8bY4cJ6hD0fS5aGeuXoEiWrMKsQ= "
         "AllowedIPs = 0.0.0.0/0, ::/0 "
         "Endpoint = [2001:db8::1]:51820 PersistentKeepalive = 25";
     const auto expected = WireGuard::Tools::wgConfToOfficialConfigStr(
