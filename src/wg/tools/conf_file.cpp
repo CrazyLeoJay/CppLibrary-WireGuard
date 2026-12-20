@@ -99,6 +99,14 @@ namespace WireGuard {
             return std::regex_match(str, base64Regex);
         }
 
+        /**
+         * 密钥是否为空：32 字节全为 0 才算空
+         * 不能只看首字节：合法密钥首字节为 0 的概率约 1/256，会被误判成没填
+         */
+        bool isEmptyKey(const WGKey &key) {
+            return std::all_of(key.begin(), key.end(), [](uint8_t b) { return b == 0; });
+        }
+
         IPAddress ipAddressForIpv4(const std::string &ipStr) {
             IPAddress addr{};
             addr.family = IPAddress::IPv4;
@@ -362,7 +370,7 @@ namespace WireGuard {
         }
 
         void validateConf(const WGConf &conf) {
-            if (conf.inter.privateKey[0] == 0) {
+            if (isEmptyKey(conf.inter.privateKey)) {
                 throw WGException("Interface PrivateKey 不能为空");
             }
 
@@ -399,7 +407,7 @@ namespace WireGuard {
             }
 
             for (const auto &peer: conf.peers) {
-                if (peer.publicKey[0] == 0) {
+                if (isEmptyKey(peer.publicKey)) {
                     throw WGException("Peer PublicKey 不能为空");
                 }
 
@@ -435,6 +443,26 @@ namespace WireGuard {
             }
         }
 
+        /**
+         * 没有换行的配置还原成多行：在每个段头和每个「键名 =」前补换行
+         *
+         * 从二维码或聊天窗口复制出来的配置，换行常被替换成空格，整份内容成了一行；
+         * 按行解析时一行都识别不出，最后报「PrivateKey 不能为空」。
+         * 只在内容里没有换行符（结尾的除外）时处理——这种输入原本必然解析失败，
+         * 还原不会影响任何能正常解析的配置。
+         *
+         * 段头前有没有空白都可以；键名前必须有空白，否则它和前一个值连在一起，无从区分。
+         * # 注释延伸到下一个补换行的位置为止。
+         */
+        std::string restoreLineBreaks(const std::string &content) {
+            const std::string body = trim(content);
+            if (body.find('\n') != std::string::npos || body.find('\r') != std::string::npos) {
+                return content;
+            }
+            std::regex boundary(R"((\s*\[[A-Za-z]+\]|\s+[A-Za-z][A-Za-z0-9]*[ \t]*=))");
+            return std::regex_replace(content, boundary, "\n$1");
+        }
+
         WGConf readConfFileToEntity(const std::string &content) {
             WGConf conf{};
             std::vector<std::shared_ptr<WGConfPeer> > peerPtrs;
@@ -442,11 +470,11 @@ namespace WireGuard {
             bool inInterface = false;
             bool inPeer = false;
 
-            std::istringstream stream(content);
+            std::istringstream stream(restoreLineBreaks(content));
             std::string line;
 
             auto addCurrentPeer = [&]() {
-                if (currentPeer && currentPeer->publicKey[0] != 0) {
+                if (currentPeer && !isEmptyKey(currentPeer->publicKey)) {
                     bool found = false;
                     for (const auto &peer: peerPtrs) {
                         if (peer->publicKey == currentPeer->publicKey) {
