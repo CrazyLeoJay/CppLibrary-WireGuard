@@ -69,6 +69,10 @@ namespace {
         "ok_duplicate_keys_last_wins.conf",
         "ok_wgquick_extra_keys.conf",
         "ok_duplicate_peer_dedup.conf",
+        "ok_privatekey_leading_zero_byte.conf",
+        "ok_publickey_leading_zero_byte.conf",
+        "ok_single_line.conf",
+        "ok_single_line_comment.conf",
     };
 
     const char *const kFailConfigs[] = {
@@ -88,6 +92,8 @@ namespace {
         "fail_mtu_not_number.conf",
         "fail_listenport_not_number.conf",
         "fail_address_invalid.conf",
+        "fail_privatekey_all_zero.conf",
+        "fail_publickey_all_zero.conf",
     };
 
     std::string readConfigFile(const std::string &name) {
@@ -174,4 +180,54 @@ TEST(conf_corpus, numeric_fields_invalid_throw_wgexception) {
                  WireGuard::WGException);
     EXPECT_THROW(WireGuard::Tools::readConfFileToEntity(readConfigFile("fail_listenport_not_number.conf")),
                  WireGuard::WGException);
+}
+
+// 修复项：密钥首字节为 0 不是空密钥（合法密钥约 1/256 首字节为 0），全 0 才算空。
+// 首字节为 0 的 Peer 公钥同样保留——修复前单 Peer 报「必须至少配置一个 Peer」，多 Peer 时被静默丢弃
+TEST(conf_corpus, leading_zero_key_byte_is_not_empty) {
+    const auto conf = WireGuard::Tools::readConfFileToEntity(readConfigFile("ok_privatekey_leading_zero_byte.conf"));
+    EXPECT_EQ(conf.inter.privateKey[0], 0);
+    EXPECT_NE(conf.inter.privateKey[1], 0);
+    ASSERT_EQ(conf.peers.size(), 1u);
+    EXPECT_EQ(conf.peers[0].publicKey[0], 0);
+
+    const auto multi = WireGuard::Tools::readConfFileToEntity(readConfigFile("ok_publickey_leading_zero_byte.conf"));
+    ASSERT_EQ(multi.peers.size(), 2u);
+    EXPECT_NE(multi.peers[0].publicKey[0], 0);
+    EXPECT_EQ(multi.peers[1].publicKey[0], 0);
+}
+
+// 修复项：没有换行的单行配置（从二维码/聊天窗口复制时换行被替换成空格）还原后解析，
+// 结果与多行原文一致；结尾带不带换行符、带 LF 还是 CRLF 都一样
+TEST(conf_corpus, single_line_conf_parses_same_as_multiline) {
+    const std::string multiLine =
+        "[Interface]\n"
+        "PrivateKey = CKvZGm8S0HoQUwvUIsZ8wd39Bqt/5Z5vaJNuKX4LHGI=\n"
+        "Address = 10.0.0.2/24, fd00::2/64\n"
+        "\n"
+        "[Peer]\n"
+        "PublicKey = sMDHZrFHvyZKaYe1NYCy9+r2iR2DSQlcIFVFpeAh32A=\n"
+        "AllowedIPs = 0.0.0.0/0, ::/0\n"
+        "Endpoint = [2001:db8::1]:51820\n"
+        "PersistentKeepalive = 25\n";
+    const std::string singleLine =
+        "[Interface] PrivateKey = CKvZGm8S0HoQUwvUIsZ8wd39Bqt/5Z5vaJNuKX4LHGI= "
+        "Address = 10.0.0.2/24, fd00::2/64 "
+        "[Peer] PublicKey = sMDHZrFHvyZKaYe1NYCy9+r2iR2DSQlcIFVFpeAh32A= "
+        "AllowedIPs = 0.0.0.0/0, ::/0 "
+        "Endpoint = [2001:db8::1]:51820 PersistentKeepalive = 25";
+    const auto expected = WireGuard::Tools::wgConfToOfficialConfigStr(
+        WireGuard::Tools::readConfFileToEntity(multiLine));
+    for (const auto &lineEnd: {"", "\n", "\r\n"}) {
+        SCOPED_TRACE(std::string("lineEnd=[") + lineEnd + "]");
+        const auto actual = WireGuard::Tools::wgConfToOfficialConfigStr(
+            WireGuard::Tools::readConfFileToEntity(singleLine + lineEnd));
+        EXPECT_EQ(actual, expected);
+    }
+
+    // 语料里的单行配置带注释：注释延伸到下一个补换行的位置，不能吞掉后面的键
+    const auto commented = WireGuard::Tools::readConfFileToEntity(readConfigFile("ok_single_line_comment.conf"));
+    ASSERT_EQ(commented.peers.size(), 1u);
+    EXPECT_EQ(commented.peers[0].persistentKeepalive, 25u);
+    EXPECT_EQ(commented.inter.dns.size(), 1u);
 }
