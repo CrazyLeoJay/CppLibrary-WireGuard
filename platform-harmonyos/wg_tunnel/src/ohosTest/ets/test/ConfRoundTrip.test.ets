@@ -25,12 +25,12 @@ import { OK_CASES, FAIL_CASES } from './ConfCorpusData';
  * conf 整链能力设备测试（真 .so + 真 napi 胶水）
  *
  * 与 LocalUnit（参数级规则）互补，本套验证用户视角的整体能力：
- * 1. 导入能力：用户提供的 conf（语料 30 ok）经 WireGuard.readWgConf（native.readWGConf）
+ * 1. 导入能力：用户提供的 conf（语料 34 ok）经 WireGuard.readWgConf（native.readWGConf）
  *    正确读取，读取结果与语料交叉一致，且 appFilterMode 导入即物化；
  * 2. 导出能力 + round-trip：实体经 WireGuard.helper.dbConfig2ConfFileContent
  *    （native.wgConfToOfficialStr）导出官方格式，再导回后逐字段与首轮一致——
  *    同时验证 napi 双向转换无损；
- * 3. 拒绝能力：非法 conf（语料 16 fail）必须被拒绝。
+ * 3. 拒绝能力：非法 conf（语料 18 fail）必须被拒绝。
  *
  * 失败定位：所有断言错误收集后统一断言，明细经官方链式 .message() 直接落测试结果；
  * 每个用例跑完（无论成败）经 console.info 输出统计摘要（前缀 ConfCorpus——测试进程
@@ -40,11 +40,22 @@ import { OK_CASES, FAIL_CASES } from './ConfCorpusData';
 
 const TAG = 'ConfCorpus';
 
+/**
+ * 与 C 侧 restoreLineBreaks 同规则：内容里没有换行符（结尾的除外）时，在每个段头和每个「键名 =」前补换行。
+ * 单行配置（从二维码/聊天窗口复制时换行被替换成空格）C 侧能解析，这里的逐行提取也要看到同样的行
+ */
+function restoreLineBreaks(content: string): string {
+  if (/[\r\n]/.test(content.trim())) {
+    return content;
+  }
+  return content.replace(/(\s*\[[A-Za-z]+\]|\s+[A-Za-z][A-Za-z0-9]*[ \t]*=)/g, '\n$1');
+}
+
 /** 与 C 解析器语义对齐的键值提取（多行累加、键名小写、注释剥除） */
 function collectValues(content: string, key: string): string[] {
   const want = key.toLowerCase();
   const values: string[] = [];
-  const lines = content.split('\n');
+  const lines = restoreLineBreaks(content).split('\n');
   for (const raw of lines) {
     const line = raw.trim();
     const hashPos = line.indexOf('#');
@@ -92,7 +103,7 @@ interface PeerSection {
 
 function collectPeerSections(content: string): PeerSection[] {
   const sections: PeerSection[] = [];
-  const lines = content.split('\n');
+  const lines = restoreLineBreaks(content).split('\n');
   for (const raw of lines) {
     const line = raw.trim();
     const hashPos = line.indexOf('#');
@@ -213,7 +224,7 @@ function diffConf(a: WGConf, b: WGConf): string[] {
 export default function confRoundTripTest() {
   describe('ConfRoundTrip', () => {
 
-    // 1. 导入能力：30 ok 全量——读取成功 + 语料交叉一致 + appFilterMode 导入即物化
+    // 1. 导入能力：34 ok 全量——读取成功 + 语料交叉一致 + appFilterMode 导入即物化
     it('导入能力_语料全量读取一致_含appFilterMode物化', 0, async () => {
       const errors: string[] = [];
       // 统计计数（全绿也输出，供核对覆盖面）
@@ -341,7 +352,7 @@ export default function confRoundTripTest() {
       expect(errors.length).message(`round-trip 失败明细: ${errors.join(' | ')}`).assertEqual(0);
     });
 
-    // 3. 拒绝能力：16 fail 全量——非法 conf 必须被 readWgConf 拒绝
+    // 3. 拒绝能力：18 fail 全量——非法 conf 必须被 readWgConf 拒绝
     it('拒绝能力_非法语料全部拒绝', 0, async () => {
       const errors: string[] = [];
       let thrownOk = 0;

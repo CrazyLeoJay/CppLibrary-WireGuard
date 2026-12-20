@@ -34,14 +34,25 @@ const TAG = 'confCorpus';
  */
 
 // 语料同步哨兵：与 tests/resources/configs 文件数对齐；不一致=改了语料没重新生成或没提交
-const EXPECTED_OK_COUNT = 30;
-const EXPECTED_FAIL_COUNT = 16;
+const EXPECTED_OK_COUNT = 34;
+const EXPECTED_FAIL_COUNT = 18;
+
+/**
+ * 与 C 侧 restoreLineBreaks 同规则：内容里没有换行符（结尾的除外）时，在每个段头和每个「键名 =」前补换行。
+ * 单行配置（从二维码/聊天窗口复制时换行被替换成空格）C 侧能解析，这里的逐行提取也要看到同样的行
+ */
+function restoreLineBreaks(content: string): string {
+  if (/[\r\n]/.test(content.trim())) {
+    return content;
+  }
+  return content.replace(/(\s*\[[A-Za-z]+\]|\s+[A-Za-z][A-Za-z0-9]*[ \t]*=)/g, '\n$1');
+}
 
 /** 提取 conf 文本中指定键的全部值（多行累加、键名大小写不敏感、注释剥除——与解析器规则一致） */
 function collectValues(content: string, key: string): string[] {
   const want = key.toLowerCase();
   const values: string[] = [];
-  const lines = content.split('\n');
+  const lines = restoreLineBreaks(content).split('\n');
   for (const raw of lines) {
     const line = raw.trim();
     const hashPos = line.indexOf('#');
@@ -161,6 +172,26 @@ export default function confCorpusTest() {
       expect(area.address.ip).assertEqual('fd00::2');
       expect(area.cidr).assertEqual(64);
       expect(area.address.isIpv4).assertFalse();
+    });
+
+    // 单行配置：C 侧补换行后能解析，这里的提取要看到同样的行（注释不能吞掉后面的键）
+    it('ok组_单行配置按段头和键名还原后逐行提取', 0, () => {
+      const single: CorpusCase | undefined = OK_CASES.find((it: CorpusCase) => it.name === 'ok_single_line.conf');
+      const commented: CorpusCase | undefined =
+        OK_CASES.find((it: CorpusCase) => it.name === 'ok_single_line_comment.conf');
+      expect(single !== undefined && commented !== undefined).assertTrue();
+      expect(/[\r\n]/.test(single!.content.trim())).assertFalse();
+      expect(/[\r\n]/.test(commented!.content.trim())).assertFalse();
+      // ok_single_line：Address 两个条目，两个 Peer 的 AllowedIPs 共四个条目
+      const addresses: string[] = splitEntries(collectValues(single!.content, 'Address'));
+      expect(addresses.length).assertEqual(2);
+      expect(addresses[0]).assertEqual('10.0.0.2/24');
+      expect(addresses[1]).assertEqual('fd00::2/64');
+      expect(splitEntries(collectValues(single!.content, 'AllowedIPs')).length).assertEqual(4);
+      // ok_single_line_comment：整行注释和行内注释都不影响后面的键
+      const dns: string[] = collectValues(commented!.content, 'DNS');
+      expect(dns.length).assertEqual(1);
+      expect(dns[0]).assertEqual('8.8.8.8');
     });
 
     // ===== fail 组：C 拒绝的非法值，ArkTS 写入校验必须同样拒绝 =====
