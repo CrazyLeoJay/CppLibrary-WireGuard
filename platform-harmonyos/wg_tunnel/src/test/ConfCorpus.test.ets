@@ -38,14 +38,17 @@ const EXPECTED_OK_COUNT = 34;
 const EXPECTED_FAIL_COUNT = 18;
 
 /**
- * 与 C 侧 restoreLineBreaks 同规则：内容里没有换行符（结尾的除外）时，在每个段头和每个「键名 =」前补换行。
+ * 与 C 侧 restoreLineBreaks 同规则：内容里没有换行符（结尾的除外）时，在每个段头和每个已知键名前补换行。
+ * 键名表同 C 侧（本应用解析的键加 wg-quick 的键）；不能见「词 =」就切，不含 + 和 / 的 base64 密钥值会被切走。
  * 单行配置（从二维码/聊天窗口复制时换行被替换成空格）C 侧能解析，这里的逐行提取也要看到同样的行
  */
 function restoreLineBreaks(content: string): string {
   if (/[\r\n]/.test(content.trim())) {
     return content;
   }
-  return content.replace(/(\s*\[[A-Za-z]+\]|\s+[A-Za-z][A-Za-z0-9]*[ \t]*=)/g, '\n$1');
+  return content.replace(
+    /(\s*\[[A-Za-z]+\]|\s+(?:PrivateKey|PublicKey|PresharedKey|AllowedIPs|Endpoint|PersistentKeepalive|Address|DNS|ListenPort|MTU|FwMark|Table|PreUp|PostUp|PreDown|PostDown|SaveConfig|ExcludedApplications|IncludedApplications|ConfigName)[ \t]*=)/gi,
+    '\n$1');
 }
 
 /** 提取 conf 文本中指定键的全部值（多行累加、键名大小写不敏感、注释剥除——与解析器规则一致） */
