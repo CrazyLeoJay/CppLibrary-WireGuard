@@ -20,7 +20,7 @@ import { cardMaterial, dialogMaterial, supportsImmersiveMaterial } from '../ui/W
 import { AppStrings } from '../utils/AppStrings';
 import { i18n } from '@kit.LocalizationKit';
 import { BusinessError } from '@kit.BasicServicesKit';
-import { ComponentContent, promptAction } from '@kit.ArkUI';
+import { ComponentContent, promptAction, SymbolGlyphModifier } from '@kit.ArkUI';
 import BuildProfile from '../../../../BuildProfile';
 import {
   CustomSectionArg,
@@ -30,6 +30,11 @@ import {
 } from '../custom/WGCustomGate';
 
 const TAG = "设置界面"
+
+/** 语言名固定原文（菜单与右侧标签恒以自身语言显示，不随界面语言变化） */
+const LANG_NAME_ZH = '简体中文';
+const LANG_NAME_EN = 'English';
+const LANG_NAME_RU = 'Русский';
 
 /** 区块 builder 共享入参（区块组件自包含） */
 const SECTION_ARG: CustomSectionArg = {};
@@ -331,20 +336,71 @@ struct WGSettingView {
 
   /**
    * 从应用偏好语言解析展示名：'default'=跟随系统；
-   * en、ru 前缀原文展示（语言选择项各语言恒显示自身名字）
+   * zh/en/ru 前缀各自原文展示（语言名恒显示自身名字，不随界面语言变化）
    */
   private resolveLanguageLabel(): string {
     const pref: string = i18n.System.getAppPreferredLanguage();
+    if (pref.startsWith('zh')) {
+      return LANG_NAME_ZH;
+    }
     if (pref.startsWith('en')) {
-      return 'English';
+      return LANG_NAME_EN;
     }
     if (pref.startsWith('ru')) {
-      return 'Русский';
+      return LANG_NAME_RU;
     }
     return AppStrings.s('setting_lang_follow');
   }
 
-  /** 「语言」设置行（导出配置同组）：右侧当前语言名，点击弹三选一 */
+  /** 语言行弹出的选择菜单（@Local+整体重建：切换后重建刷新勾选位置，规避V2动态文案不刷新） */
+  @Local langMenuItems: MenuElement[] = [];
+  @Local showLangMenu: boolean = false;
+
+  /** 当前偏好语言是否对应某语言项（用于菜单勾选标记） */
+  private isCurrentPref(prefix: string): boolean {
+    return i18n.System.getAppPreferredLanguage().startsWith(prefix);
+  }
+
+  /** 重建语言菜单：跟随系统 + 三种语言名固定原文，当前项带勾选图标 */
+  private rebuildLangMenu(): void {
+    this.langMenuItems = [
+      {
+        value: AppStrings.s('setting_lang_follow'),
+        action: (): void => {
+          this.applyLanguage('default', AppStrings.s('setting_lang_follow'));
+        },
+      },
+      {
+        value: LANG_NAME_ZH,
+        symbolIcon: this.isCurrentPref('zh')
+          ? new SymbolGlyphModifier($r('sys.symbol.checkmark'))
+          : undefined,
+        action: (): void => {
+          this.applyLanguage('zh-CN', LANG_NAME_ZH);
+        },
+      },
+      {
+        value: LANG_NAME_EN,
+        symbolIcon: this.isCurrentPref('en')
+          ? new SymbolGlyphModifier($r('sys.symbol.checkmark'))
+          : undefined,
+        action: (): void => {
+          this.applyLanguage('en-US', LANG_NAME_EN);
+        },
+      },
+      {
+        value: LANG_NAME_RU,
+        symbolIcon: this.isCurrentPref('ru')
+          ? new SymbolGlyphModifier($r('sys.symbol.checkmark'))
+          : undefined,
+        action: (): void => {
+          this.applyLanguage('ru-RU', LANG_NAME_RU);
+        },
+      },
+    ];
+  }
+
+  /** 「语言」设置行（导出配置同组）：右侧当前语言名，点击弹出四选一菜单 */
   @LocalBuilder
   buildLanguageItem() {
     ListItem() {
@@ -359,38 +415,20 @@ struct WGSettingView {
       }
       .width('100%')
       .onClick(() => {
-        this.showLanguageMenu();
+        this.rebuildLangMenu();
+        animateToImmediately({ duration: 100 }, () => {
+          this.showLangMenu = true;
+        });
       })
+      // bindMenu 自绘菜单：无系统 Cancel、无 index 映射歧义（showActionMenu 弃用原因）
+      .bindMenu(this.showLangMenu!!, this.langMenuItems)
       .itemRowStyle()
     }
   }
 
-  /** 语言三选一（应用偏好语言，立即生效；恢复跟随系统需重启） */
-  private showLanguageMenu(): void {
-    const followLabel = AppStrings.s('setting_lang_follow');
-    this.getUIContext().getPromptAction().showActionMenu({
-      title: AppStrings.s('setting_language'),
-      buttons: [
-        { text: followLabel, color: '#000000' },
-        { text: 'English', color: '#000000' },
-        { text: 'Русский', color: '#000000' },
-      ],
-    })
-      .then((result: promptAction.ActionMenuSuccessResponse) => {
-        if (result.index < 0) {
-          return; // 取消
-        }
-        const prefs: string[] = ['default', 'en-US', 'ru-RU'];
-        const labels: string[] = [followLabel, 'English', 'Русский'];
-        this.applyLanguage(prefs[result.index], labels[result.index]);
-      })
-      .catch((e: BusinessError) => {
-        LLog.warn(TAG, `语言选择弹窗失败: ${JSON.stringify(e)}`);
-      });
-  }
-
-  /** 应用偏好语言切换：设置 + 刷新展示名 + 提示（跟随系统恢复需重启后完整生效） */
+  /** 应用偏好语言切换：设置 + 刷新展示名/勾选 + 提示（跟随系统恢复需重启后完整生效） */
   private applyLanguage(pref: string, label: string): void {
+    this.showLangMenu = false;
     try {
       i18n.System.setAppPreferredLanguage(pref);
     } catch (e) {
@@ -398,6 +436,7 @@ struct WGSettingView {
       return;
     }
     this.langLabel = this.resolveLanguageLabel();
+    this.rebuildLangMenu();
     this.getUIContext().getPromptAction().showToast({
       message: `${AppStrings.f('setting_lang_applied', label)}，${AppStrings.s('setting_lang_restart_hint')}`,
     });
