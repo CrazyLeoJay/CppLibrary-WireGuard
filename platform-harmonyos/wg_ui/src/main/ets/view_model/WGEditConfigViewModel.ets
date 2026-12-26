@@ -15,6 +15,7 @@
  *
  */
 import { WireGuard } from 'wg_tunnel/src/main/ets/model/WGHelper';
+import { AppStrings } from '../utils/AppStrings';
 import { LLog } from 'wg_tunnel/src/main/ets/tools/LLog';
 import { ClipboardParser } from 'wg_tunnel/src/main/ets/model/ClipboardParser';
 import { pasteboard } from '@kit.BasicServicesKit';
@@ -184,7 +185,7 @@ export default class WGNewConfigViewModel {
       await systemPasteboard.setData(pasteData);
       LLog.info(TAG, "将公钥复制进入系统剪贴板")
       context.getPromptAction().showToast({
-        message: "已复制",
+        message: AppStrings.s('common_copied'),
       })
     } catch (error) {
       LLog.info(TAG, `将公钥复制进入系统剪贴板 异常！！！！：${error}`)
@@ -206,7 +207,7 @@ export default class WGNewConfigViewModel {
       await systemPasteboard.setData(pasteData);
       LLog.info(TAG, "将过滤条目复制进入系统剪贴板")
       context.getPromptAction().showToast({
-        message: "已复制",
+        message: AppStrings.s('common_copied'),
       })
     } catch (error) {
       LLog.info(TAG, `将过滤条目复制进入系统剪贴板 异常！！！！：${error}`)
@@ -310,7 +311,7 @@ export default class WGNewConfigViewModel {
           this.clipboardStatus = ClipboardStatus.HAS_VALUE;
           this.clipboardBundleName = bundleName;
           if (uiContext) {
-            uiContext.getPromptAction().showToast({ message: '该应用已在当前列表' });
+            uiContext.getPromptAction().showToast({ message: AppStrings.s('editvm_dup_app') });
           }
           return;
         }
@@ -399,15 +400,15 @@ export default class WGNewConfigViewModel {
    */
   private async checkAndMakeDBConfig(): Promise<WGDBConf> {
     if (Tools.isBlank(this.client.deviceName)) {
-      throw new WGAppException("设备名称不能为空")
+      throw new WGAppException(AppStrings.s('evm_name_empty'))
     }
     if (!Tools.is44Key(this.client.privateKey)) {
-      throw new WGAppException("本地私钥格式异常")
+      throw new WGAppException(AppStrings.s('evm_privkey_bad'))
     }
 
     // 公钥虽然是自动生成，但这里检查一下
     if (!Tools.is44Key(this.client.publicKey)) {
-      throw new WGAppException("本地公钥格式异常")
+      throw new WGAppException(AppStrings.s('evm_pubkey_bad'))
     }
 
     // 接口地址：逗号分隔多地址（v4/v6 双栈，最多各一）；旧单地址字段双写首个 IPv4 兼容旧版 App
@@ -423,14 +424,14 @@ export default class WGNewConfigViewModel {
       dns = await Promise.all(dnsParts.map(async (it) => {
         const isIpv4 = await WireGuard.Tools.isIpv4(it);
         if (!isIpv4 && !(await WireGuard.Tools.isIpv6(it))) {
-          throw new WGAppException(`DNS 地址 (${it}) 不合法，必须是合法的IPv4或IPv6地址`);
+          throw new WGAppException(AppStrings.f('evm_dns_bad', it));
         }
         return { ip: it, isIpv4: isIpv4 } as IPAddress
       }))
     }
 
     if (this.peers.length == 0) {
-      throw new WGAppException("至少包含一个 Peer")
+      throw new WGAppException(AppStrings.s('evm_need_peer'))
     }
     const dbPeers = await Promise.all(this.peers.map((it) => this.checkForPeer(it)));
 
@@ -484,14 +485,14 @@ export default class WGNewConfigViewModel {
 
   private async checkForPeer(config: PeerEditConfig): Promise<WGConfPeer> {
     if (!Tools.is44Key(config.publicKey)) {
-      throw new WGAppException("Peer 公钥格式异常")
+      throw new WGAppException(AppStrings.s('evm_peer_pubkey_bad'))
     }
     if (!config.address) {
-      throw new WGAppException("Peer 目标地址为空")
+      throw new WGAppException(AppStrings.s('evm_peer_endpoint_empty'))
     }
     const endpoint = await Tools.readEndpointAddress(config.address!)
     if (endpoint.type === SiteUrlType.ERROR) {
-      throw new WGAppException(`地址格式异常，必须是合法的IP+端口或者域名+端口，value=${config.address}`)
+      throw new WGAppException(AppStrings.f('evm_peer_endpoint_bad', config.address))
     }
     endpoint.dnsMode = config.dnsMode;
     endpoint.dnsScope = config.dnsScope;
@@ -500,11 +501,11 @@ export default class WGNewConfigViewModel {
     endpoint.resolveDnsServers = endpoint.type === SiteUrlType.Domain
       ? await this.readResolveDnsServers(config) : undefined;
     if (endpoint.port < 0 || endpoint.port > 65535) {
-      throw new WGAppException("端口取值范围为：0-65535")
+      throw new WGAppException(AppStrings.s('evm_port_range'))
     }
 
     if (config.allowedIps.length == 0) {
-      throw new WGAppException("至少得有一个路由ip段")
+      throw new WGAppException(AppStrings.s('evm_need_route'))
     }
 
     // 路由

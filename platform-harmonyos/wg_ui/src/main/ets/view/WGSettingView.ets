@@ -17,6 +17,8 @@ import { LLog, AppFilterMode, networkResidueState, netProbeState } from 'wg_tunn
 import WGSettingViewModel from '../view_model/WGOfMeViewModel';
 import { ShareConfigPreviewSheet } from './ShareConfigView';
 import { cardMaterial, dialogMaterial, supportsImmersiveMaterial } from '../ui/WGImmersiveMaterial';
+import { AppStrings } from '../utils/AppStrings';
+import { i18n } from '@kit.LocalizationKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { ComponentContent, promptAction } from '@kit.ArkUI';
 import BuildProfile from '../../../../BuildProfile';
@@ -70,7 +72,7 @@ struct WGSettingViewNavDest {
         section.onShown?.();
       });
     })
-    .title("设置")
+    .title($r('app.string.setting_title'))
     // 鸿蒙7内嵌卡片：页面二级灰底衬托卡片（深浅色自适应）
     .backgroundColor($r('sys.color.background_secondary'))
   }
@@ -85,10 +87,13 @@ struct WGSettingView {
   @Local showSharePreviewSheet: boolean = false;
   /** 是否装配了定制模块（open-core 恒 false：隐藏「启用付费功能」开关） */
   @Local customFeaturesPresent: boolean = false;
+  /** 当前应用语言的展示名（跟随系统/English/Русский），进页与切换后刷新 */
+  @Local langLabel: string = '';
   maxClick = 10 - 1;
 
   aboutToAppear(): void {
     this.customFeaturesPresent = hasCustomFeatures();
+    this.langLabel = this.resolveLanguageLabel();
     this.vm.loadData(this.getUIContext());
     this.vm.refreshNetworkStatus();
     this.vm.startNetworkStatusWatch();
@@ -102,34 +107,35 @@ struct WGSettingView {
   get networkStatusText(): string {
     const s = networkResidueState;
     if (s.checking) {
-      return '正在检测网络状态…';
+      return AppStrings.s('setting_net_checking');
     }
     if (s.checkedAt === 0) {
-      return '尚未检测网络状态';
+      return AppStrings.s('setting_net_not_checked');
     }
     if (!s.hasNetwork) {
-      return '当前无可用网络，建议检查网络连接';
+      return AppStrings.s('setting_net_no_network');
     }
     // vpnMounted按系统全部网络的BEARER_VPN枚举判定（分流配置下默认网络不切换为VPN，
     // 不能以默认网络bearer为准）；residue=意图已关但VPN网络仍挂载
     if (s.residue) {
-      return `当前网络=${s.netType}，VPN网络残留，建议修复`;
+      return AppStrings.f('setting_net_residue', s.netType);
     }
     if (s.vpnMounted) {
-      return `当前网络=${s.netType}，VPN网络挂载中，网络正常`;
+      return AppStrings.f('setting_net_mounted', s.netType);
     }
-    return `当前网络=${s.netType}，VPN网络未挂载，无残留，网络正常`;
+    return AppStrings.f('setting_net_normal', s.netType);
   }
 
   /** 「连通性探针」状态行：开关 + 服务是否在监听 */
   get netProbeStatusText(): string {
     if (!netProbeState.enabled) {
-      return '已关闭';
+      return AppStrings.s('setting_net_probe_off');
     }
     if (netProbeState.running) {
-      return `运行中：TCP ${netProbeState.tcpPort} / UDP ${netProbeState.udpPort}`;
+      return AppStrings.f('setting_net_probe_running', `${netProbeState.tcpPort}`, `${netProbeState.udpPort}`);
     }
-    return netProbeState.error ? `启动失败：${netProbeState.error}` : '正在启动…';
+    return netProbeState.error ? AppStrings.f('setting_net_probe_failed', netProbeState.error)
+      : AppStrings.s('setting_net_probe_starting');
   }
 
   @Styles
@@ -173,12 +179,11 @@ struct WGSettingView {
 
       ListItem() {
         Column() {
-          Text(`联系邮箱：${this.vm.email} (点击复制邮箱地址)`)
+          Text(AppStrings.f('setting_contact_email', this.vm.email))
             .wordBreak(WordBreak.BREAK_WORD)
             .width('100%')
             .tagStyle()
-          Text(
-            `项目是我根据WireGuard官方白皮书，使用C++14完全由自己编写，项目中用到的开源项目均已在项目中标记。可以通过在github或者通过邮箱向我提供意见以及改进建议。`)
+          Text($r('app.string.setting_project_desc'))
             .wordBreak(WordBreak.BREAK_WORD)
             .width('100%')
             .tagStyle()
@@ -208,12 +213,12 @@ struct WGSettingView {
           .aspectRatio(1)
           .width('85vp')
         Column({ space: '8vp' }) {
-          Text(`WireGuard for HarmonyOs v${this.vm.appVersion}`)
+          Text($r('app.string.setting_app_version', this.vm.appVersion))
             .fontSize('18fp')
             .wordBreak(WordBreak.BREAK_WORD)
             .maxLines(3)
             .width('100%')
-          Text('开源项目\nAuthor: GitHub/CrazyLeojay ')
+          Text($r('app.string.setting_open_source_author'))
             .fontSize('12fp')
         }
         .alignItems(HorizontalAlign.Start)
@@ -278,9 +283,9 @@ struct WGSettingView {
     ListItemGroup() {
       ListItem() {
         Column({ space: '4vp' }) {
-          Text("导出隧道配置")
+          Text($r('app.string.setting_export_conf'))
             .defaultTagTitleStyle()
-          Text("导出配置为zip文件在下载目录中")
+          Text($r('app.string.setting_export_conf_desc'))
             .width('100%')
             .fontSize('12fp')
         }
@@ -292,12 +297,14 @@ struct WGSettingView {
         .layoutWeight(1)
         .itemRowStyle()
       }
+      // 多语言：跟随系统（默认）/ English / Русский
+      this.buildLanguageItem()
       // 「修复网络」入口暂时隐藏（FIX_NETWORK_ENABLED=false）：功能仍有未处理问题，
       // 代码与诊断逻辑完整保留，置 true 即恢复
       if (FIX_NETWORK_ENABLED) {
         ListItem() {
           Column({ space: '4vp' }) {
-            Text("修复网络")
+            Text($r('app.string.setting_repair_network'))
               .defaultTagTitleStyle()
             Text(this.networkStatusText)
               .width('100%')
@@ -322,6 +329,80 @@ struct WGSettingView {
     .settingGroupCardStyle()
   }
 
+  /**
+   * 从应用偏好语言解析展示名：'default'=跟随系统；
+   * en、ru 前缀原文展示（语言选择项各语言恒显示自身名字）
+   */
+  private resolveLanguageLabel(): string {
+    const pref: string = i18n.System.getAppPreferredLanguage();
+    if (pref.startsWith('en')) {
+      return 'English';
+    }
+    if (pref.startsWith('ru')) {
+      return 'Русский';
+    }
+    return AppStrings.s('setting_lang_follow');
+  }
+
+  /** 「语言」设置行（导出配置同组）：右侧当前语言名，点击弹三选一 */
+  @LocalBuilder
+  buildLanguageItem() {
+    ListItem() {
+      Row() {
+        Text($r('app.string.setting_language'))
+          .fontSize('16fp')
+        Blank().layoutWeight(1)
+        Text(this.langLabel)
+          .fontSize('14fp')
+          .fontColor($r('sys.color.font_tertiary'))
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+      }
+      .width('100%')
+      .onClick(() => {
+        this.showLanguageMenu();
+      })
+      .itemRowStyle()
+    }
+  }
+
+  /** 语言三选一（应用偏好语言，立即生效；恢复跟随系统需重启） */
+  private showLanguageMenu(): void {
+    const followLabel = AppStrings.s('setting_lang_follow');
+    this.getUIContext().getPromptAction().showActionMenu({
+      title: AppStrings.s('setting_language'),
+      buttons: [
+        { text: followLabel, color: '#000000' },
+        { text: 'English', color: '#000000' },
+        { text: 'Русский', color: '#000000' },
+      ],
+    })
+      .then((result: promptAction.ActionMenuSuccessResponse) => {
+        if (result.index < 0) {
+          return; // 取消
+        }
+        const prefs: string[] = ['default', 'en-US', 'ru-RU'];
+        const labels: string[] = [followLabel, 'English', 'Русский'];
+        this.applyLanguage(prefs[result.index], labels[result.index]);
+      })
+      .catch((e: BusinessError) => {
+        LLog.warn(TAG, `语言选择弹窗失败: ${JSON.stringify(e)}`);
+      });
+  }
+
+  /** 应用偏好语言切换：设置 + 刷新展示名 + 提示（跟随系统恢复需重启后完整生效） */
+  private applyLanguage(pref: string, label: string): void {
+    try {
+      i18n.System.setAppPreferredLanguage(pref);
+    } catch (e) {
+      LLog.warn(TAG, `setAppPreferredLanguage('${pref}') 失败: ${(e as Error).message}`);
+      return;
+    }
+    this.langLabel = this.resolveLanguageLabel();
+    this.getUIContext().getPromptAction().showToast({
+      message: `${AppStrings.f('setting_lang_applied', label)}，${AppStrings.s('setting_lang_restart_hint')}`,
+    });
+  }
+
 
   /**
    * 应用基础设置
@@ -330,12 +411,12 @@ struct WGSettingView {
   buildBaseSetting() {
     ListItem() {
       Column({ space: '8vp' }) {
-        Text('应用过滤')
+        Text($r('app.string.setting_app_filter'))
           .defaultTagTitleStyle()
 
         // 默认过滤模式 — 胶囊分段开关
         Row() {
-          Text('默认过滤模式')
+          Text($r('app.string.setting_default_filter_mode'))
             .fontSize('16fp')
             .layoutWeight(1)
 
@@ -366,14 +447,14 @@ struct WGSettingView {
 
             // 上层：文字标签
             Row() {
-              Text('黑名单')
+              Text($r('app.string.setting_filter_black'))
                 .fontSize('12fp')
                 .fontWeight(this.vm.defaultFilterMode === AppFilterMode.EXCLUDED ? FontWeight.Bold : FontWeight.Normal)
                 .fontColor(this.vm.defaultFilterMode === AppFilterMode.EXCLUDED ? Color.White : $r('sys.color.font_secondary'))
                 .textAlign(TextAlign.Center)
                 .layoutWeight(1)
 
-              Text('白名单')
+              Text($r('app.string.setting_filter_white'))
                 .fontSize('12fp')
                 .fontWeight(this.vm.defaultFilterMode === AppFilterMode.INCLUDED ? FontWeight.Bold : FontWeight.Normal)
                 .fontColor(this.vm.defaultFilterMode === AppFilterMode.INCLUDED ? Color.White : $r('sys.color.font_secondary'))
@@ -392,12 +473,12 @@ struct WGSettingView {
 
         // 根据选中模式显示不同注释
         if (this.vm.defaultFilterMode === AppFilterMode.EXCLUDED) {
-          Text('黑名单模式：列表中的应用不经过VPN通道，其余应用正常走VPN')
+          Text($r('app.string.setting_filter_black_desc'))
             .fontSize('12fp')
             .fontColor($r('sys.color.font_tertiary'))
             .width('100%')
         } else {
-          Text('白名单模式：仅列表中的应用经过VPN通道，其余应用不走VPN')
+          Text($r('app.string.setting_filter_white_desc'))
             .fontSize('12fp')
             .fontColor($r('sys.color.font_tertiary'))
             .width('100%')
@@ -421,14 +502,14 @@ struct WGSettingView {
   buildNetProbe() {
     ListItem() {
       Column({ space: '8vp' }) {
-        Text('连通性探针')
+        Text($r('app.string.setting_net_probe_title'))
           .defaultTagTitleStyle()
 
         Row() {
           Column({ space: '2vp' }) {
-            Text('启用探针服务')
+            Text($r('app.string.setting_net_probe_enable'))
               .fontSize('16fp')
-            Text('在本机开启 HTTP 与 UDP 测试端口，供对端经隧道访问（应用被系统冻结时不响应）')
+            Text($r('app.string.setting_net_probe_desc'))
               .fontSize('12fp')
               .fontColor($r('sys.color.font_tertiary'))
               .width('100%')
@@ -476,7 +557,7 @@ struct WGSettingView {
   buildDebugSettings() {
     ListItem() {
       Column({ space: '8vp' }) {
-        Text('调试设置')
+        Text($r('app.string.setting_debug_title'))
           .defaultTagTitleStyle()
 
         // 启用付费功能：定制能力只在定制分支构建（wg_custom 装配）才存在，
@@ -484,9 +565,9 @@ struct WGSettingView {
         if (this.customFeaturesPresent) {
           Row() {
             Column({ space: '2vp' }) {
-              Text('启用付费功能')
+              Text($r('app.string.setting_debug_paid'))
                 .fontSize('16fp')
-              Text('关闭后模拟免费版：定制区块隐藏、悬浮球等功能即时停用')
+              Text($r('app.string.setting_debug_paid_desc'))
                 .fontSize('12fp')
                 .fontColor($r('sys.color.font_tertiary'))
             }
@@ -511,9 +592,9 @@ struct WGSettingView {
 
         Row() {
           Column({ space: '2vp' }) {
-            Text('开发者模式')
+            Text($r('app.string.setting_debug_dev_mode'))
               .fontSize('16fp')
-            Text('开启后在分享页面显示调试信息')
+            Text($r('app.string.setting_debug_dev_mode_desc'))
               .fontSize('12fp')
               .fontColor($r('sys.color.font_tertiary'))
           }
@@ -539,9 +620,9 @@ struct WGSettingView {
         // 分享界面测试：模拟器无法调起系统分享面板，以半模态 sheet 模拟真实分享面板形态
         Row() {
           Column({ space: '2vp' }) {
-            Text('分享界面测试')
+            Text($r('app.string.setting_debug_share_test'))
               .fontSize('16fp')
-            Text('以应用市场链接假数据半模态预览分享界面，调整UI用')
+            Text($r('app.string.setting_debug_share_test_desc'))
               .fontSize('12fp')
               .fontColor($r('sys.color.font_tertiary'))
           }
@@ -580,7 +661,7 @@ struct WGSettingView {
 
   @LocalBuilder
   buildForMeTitle() {
-    Text("关于")
+    Text($r('app.string.setting_about'))
       .width("100%")
       .defaultTagTitleStyle()
       .padding({
@@ -599,7 +680,7 @@ struct WGSettingView {
     }) {
       ListItem() {
         Row() {
-          Text('WG-VPN 主页')
+          Text($r('app.string.setting_wg_home'))
             .fontSize('18fp')
           Blank().layoutWeight(1)
           SymbolGlyph($r('sys.symbol.chevron_right'))
@@ -613,7 +694,7 @@ struct WGSettingView {
       // 好评常驻入口：用户主动触发，直达应用市场评论页（不走弹窗配额/自动引导门槛）
       ListItem() {
         Row() {
-          Text('去应用市场评价')
+          Text($r('app.string.setting_go_review'))
             .fontSize('18fp')
           Blank().layoutWeight(1)
           SymbolGlyph($r('sys.symbol.star'))
@@ -627,7 +708,7 @@ struct WGSettingView {
 
       ListItem() {
         Row() {
-          Text('使用说明')
+          Text($r('app.string.setting_user_guide'))
             .fontSize('18fp')
           Blank().layoutWeight(1)
           SymbolGlyph($r('sys.symbol.chevron_right'))
@@ -640,7 +721,7 @@ struct WGSettingView {
 
       ListItem() {
         Row() {
-          Text('WireGuard 官网')
+          Text($r('app.string.setting_wg_website'))
             .fontSize('18fp')
           Blank().layoutWeight(1)
           SymbolGlyph($r('sys.symbol.chevron_right'))
@@ -653,7 +734,7 @@ struct WGSettingView {
 
       ListItem() {
         Row() {
-          Text('WireGuard 白皮书')
+          Text($r('app.string.setting_wg_paper'))
             .fontSize('18fp')
           Blank().layoutWeight(1)
           SymbolGlyph($r('sys.symbol.chevron_right'))
@@ -666,7 +747,7 @@ struct WGSettingView {
 
       ListItem() {
         Row() {
-          Text('开源库声明')
+          Text($r('app.string.setting_open_source_notice'))
             .fontSize('18fp')
           Blank().layoutWeight(1)
           SymbolGlyph($r('sys.symbol.chevron_right'))
@@ -679,7 +760,7 @@ struct WGSettingView {
 
       ListItem() {
         Row() {
-          Text('关于作者')
+          Text($r('app.string.setting_about_author'))
             .fontSize('18fp')
           Blank().layoutWeight(1)
           SymbolGlyph($r('sys.symbol.chevron_right'))
@@ -692,7 +773,7 @@ struct WGSettingView {
 
       ListItem() {
         Row() {
-          Text('联系我')
+          Text($r('app.string.setting_contact_me'))
             .fontSize('18fp')
           Blank().layoutWeight(1)
           SymbolGlyph($r('sys.symbol.chevron_right'))
@@ -743,7 +824,7 @@ struct WechatQRCodeDialogContent {
         .objectFit(ImageFit.Contain)
         .borderRadius('16vp')
 
-      Text('微信扫码联系')
+      Text($r('app.string.setting_wechat_hint'))
         .fontSize('16fp')
         .fontColor($r('sys.color.font_tertiary'))
         .margin({ top: '16vp' })

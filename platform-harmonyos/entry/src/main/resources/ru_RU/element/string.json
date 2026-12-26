@@ -1,0 +1,36 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "module description"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "description"
+    },
+    {
+      "name": "vpn_notification_title",
+      "value": "VPN работает"
+    },
+    {
+      "name": "vpn_notification_text",
+      "value": "WireGuard VPN работает в фоне"
+    },
+    {
+      "name": "perm_reason_read_pasteboard",
+      "value": "Для чтения ссылок AppGallery из буфера обмена и автоматического разбора имён пакетов; без разрешения имя пакета можно ввести вручную"
+    },
+    {
+      "name": "vpn_error_prefix",
+      "value": "Ошибка подключения VPN: %1$s"
+    },
+    {
+      "name": "vpn_error_unknown",
+      "value": "Ошибка подключения VPN, причина неизвестна"
+    },
+    {
+      "name": "vpn_error_plain",
+      "value": "Ошибка подключения VPN"
+    }
+  ]
+}

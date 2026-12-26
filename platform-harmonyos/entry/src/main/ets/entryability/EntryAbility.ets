@@ -27,6 +27,7 @@ import {
   vpnKeepAliveManager,
 } from 'wg_tunnel';
 import {
+  AppStrings,
   dispatchAppBackground,
   dispatchAppCreate,
   dispatchAppDestroy,
@@ -65,6 +66,9 @@ export default class EntryAbility extends UIAbility {
     } catch (err) {
       LLog.error(TAG, `设置颜色模式失败: ${JSON.stringify(err)}`);
     }
+    // 多语言取值入口：注入 resourceManager（toast/view_model/动态拼接文案按当前语言取值）
+    AppStrings.init(this.context.resourceManager);
+
     LLog.info(TAG, 'Ability onCreate');
 
     // 初始化设置偏好（WGSettingsPrefs 用于开发者模式、默认过滤模式等设置项的持久化）
@@ -214,12 +218,12 @@ export default class EntryAbility extends UIAbility {
       // 根据type和message构建Toast内容
       let toastMessage: string;
       if (param.type === 'normal' && param.message.length > 0) {
-        toastMessage = 'VPN连接异常：' + param.message;
+        toastMessage = AppStrings.f('vpn_error_prefix', param.message);
       } else if (param.type === 'none') {
-        toastMessage = 'VPN连接异常，原因未知';
+        toastMessage = AppStrings.s('vpn_error_unknown');
       } else {
         // type为'normal'但message为空，或其他未知类型
-        toastMessage = 'VPN连接异常';
+        toastMessage = AppStrings.s('vpn_error_plain');
       }
       try {
         this.uiContext.getPromptAction().showToast({ message: toastMessage });

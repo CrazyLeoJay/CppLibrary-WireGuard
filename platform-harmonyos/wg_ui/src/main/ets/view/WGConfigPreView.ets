@@ -37,6 +37,8 @@ import { LLog } from 'wg_tunnel/src/main/ets/tools/LLog';
 import WGConfigPreViewParams from '../entity/WGConfigPreViewParams';
 import WGConfigPreViewModel, { IconSwitchBtnParam } from '../view_model/WGConfigPreViewModel';
 import { DnsTestResultView } from './component/DnsTestResultView';
+import { AppStrings } from '../utils/AppStrings';
+import { i18n } from '@kit.LocalizationKit';
 import { vpnToggleState } from '../view_model/VpnToggleService';
 import { SymbolGlyphModifier } from '@kit.ArkUI';
 import { WireGuardNav } from '../../../../Index';
@@ -269,17 +271,17 @@ struct InterfaceCardView {
   build() {
     Stack() {
       Column({ space: '16vp' }) {
-        Text("本地（Interface）")
+        Text($r('app.string.peer_local_title'))
           .width('100%')
           .layoutGravity(LocalizedAlignment.START)
           .align(Alignment.Start)
         Column({ space: ConfigColumnSpace }) {
-          Text('名称').width('100%').TagStyle()
+          Text($r('app.string.common_field_name')).width('100%').TagStyle()
           Text(this.data.name!!).width('100%').TagContentStyle()
         }
 
         Column({ space: ConfigColumnSpace }) {
-          Text('公钥').width('100%').TagStyle()
+          Text($r('app.string.common_field_pubkey')).width('100%').TagStyle()
           Text(this.publicKey!!)
             .width('100%')
             .TagContentStyle()
@@ -292,7 +294,7 @@ struct InterfaceCardView {
         })
 
         Column({ space: ConfigColumnSpace }) {
-          Text('局域网IP地址').width('100%').TagStyle()
+          Text($r('app.string.common_field_lan_ip')).width('100%').TagStyle()
           Text(this.vm.getWlanIp!!).width('100%').TagContentStyle()
           // 提前告警：路由段含IPv6而接口无IPv6地址（如华硕导出0.0.0.0/0,::/0配纯v4接口），
           // 连接期这些IPv6段将被降级跳过（IPv6流量不走VPN），在编辑页局域网IP中补配即可
@@ -306,7 +308,7 @@ struct InterfaceCardView {
         }
 
         Column({ space: ConfigColumnSpace }) {
-          Text('DNS服务器').width('100%').TagStyle()
+          Text($r('app.string.common_field_dns')).width('100%').TagStyle()
           Text(this.vm.dns!!).width('100%').TagContentStyle()
         }
 
@@ -314,8 +316,8 @@ struct InterfaceCardView {
         if (this.filterMode !== AppFilterMode.NONE) {
           Column({ space: ConfigColumnSpace }) {
             Row({ space: '8vp' }) {
-              Text('应用过滤').TagStyle()
-              Text(this.filterMode === AppFilterMode.EXCLUDED ? '黑名单' : '白名单')
+              Text($r('app.string.setting_app_filter')).TagStyle()
+              Text(this.filterMode === AppFilterMode.EXCLUDED ? $r('app.string.setting_filter_black') : $r('app.string.setting_filter_white'))
                 .fontSize('12fp')
                 .fontColor(Color.White)
                 .backgroundColor($r('app.color.wg_new_card_item_select_color'))
@@ -367,7 +369,7 @@ struct InterfaceCardView {
                           .layoutWeight(1)
                       }
                       if (this.isAppShared(it.item)) {
-                        Text('分享')
+                        Text($r('app.string.pre_share'))
                           .fontSize('10fp')
                           .fontColor($r('app.color.share_debug_accent'))
                           .border({ width: 1, color: $r('app.color.share_debug_accent'), radius: 4 })
@@ -438,9 +440,9 @@ struct PeerCardView {
 
   build() {
     Column({ space: "16vp" }) {
-      Text(`远程(Peer)-${this.index + 1}`).width('100%')
+      Text(AppStrings.f('pre_peer_title', `${this.index + 1}`)).width('100%')
       Column({ space: ConfigColumnSpace }) {
-        Text('公钥').width('100%').TagStyle()
+        Text($r('app.string.common_field_pubkey')).width('100%').TagStyle()
         Text(this.data.publicKey!!)
           .width('100%')
           .TagContentStyle()
@@ -452,7 +454,7 @@ struct PeerCardView {
 
       if (this.data.preSharedKey) {
         Column({ space: ConfigColumnSpace }) {
-          Text('预共享密钥').width('100%').TagStyle()
+          Text($r('app.string.common_field_preshared')).width('100%').TagStyle()
           Text(this.data.preSharedKey!!)
             .width('100%')
             .TagContentStyle()
@@ -464,7 +466,7 @@ struct PeerCardView {
       }
 
       Column({ space: ConfigColumnSpace }) {
-        Text('路由的IP地址（段）').width('100%').TagStyle()
+        Text($r('app.string.common_field_routes')).width('100%').TagStyle()
         Text(`${this.data.allowedIPs.map((it) => `${Tools.stripBrackets(it.address.ip)}/${it.cidr ?? (it.address.isIpv4 ? 32 : 128)}`)
           .join(", ")}`)
           .width('100%')
@@ -472,7 +474,7 @@ struct PeerCardView {
       }
 
       Column({ space: ConfigColumnSpace }) {
-        Text(`对端`).width('100%').TagStyle()
+        Text($r('app.string.common_field_endpoint')).width('100%').TagStyle()
         if (this.data.endpoint.type == SiteUrlType.IPv6) {
           Text(`[${this.data.endpoint.ipStrOrDomain}]:${this.data.endpoint.port}`).width('100%').TagContentStyle()
         } else {
@@ -483,19 +485,19 @@ struct PeerCardView {
       // 仅域名时展示解析偏好（只读）、填写的解析 DNS 与解析测试
       if (this.data.endpoint.type == SiteUrlType.Domain) {
         Column({ space: ConfigColumnSpace }) {
-          Text('DNS解析偏好').width('100%').TagStyle()
+          Text($r('app.string.common_dns_preference')).width('100%').TagStyle()
           Text(dnsModeDesc(getDnsMode(this.data.endpoint))).width('100%').TagContentStyle()
         }
         // 填写了才有这一行（没填时连接时只直查权威服务器）
         if (getResolveDnsServers(this.data.endpoint).length > 0) {
           Column({ space: ConfigColumnSpace }) {
-            Text('解析DNS').width('100%').TagStyle()
+            Text($r('app.string.pre_resolve_dns')).width('100%').TagStyle()
             Text(getResolveDnsServers(this.data.endpoint).join(', ')).width('100%').TagContentStyle()
           }
         }
 
         Row() {
-          Button("解析测试", { type: ButtonType.Normal })
+          Button($r('app.string.common_dns_test'), { type: ButtonType.Normal })
             .fontSize('14fp')
             .fontColor(Color.White)
             .backgroundColor($r('app.color.wg_new_card_item_select_color'))
@@ -517,24 +519,24 @@ struct PeerCardView {
       if (this.vm.isVpnOpen && this.data.endpoint.type == SiteUrlType.Domain
         && this.vm.connectedIps[this.index]) {
         Column({ space: ConfigColumnSpace }) {
-          Text('当前连接的 IP').width('100%').TagStyle()
+          Text($r('app.string.pre_current_ip')).width('100%').TagStyle()
           Text(this.vm.connectedIps[this.index]).width('100%').TagContentStyle()
         }
       }
 
       Column({ space: ConfigColumnSpace }) {
-        Text(`连接保活时间`).width('100%').TagStyle()
+        Text($r('app.string.pre_keepalive')).width('100%').TagStyle()
         if (this.data.keepaliveInterval) {
-          Text(`每隔 ${this.data.keepaliveInterval ?? 0} 秒`).width('100%').TagContentStyle()
+          Text(AppStrings.f('pre_keepalive_every', `${this.data.keepaliveInterval ?? 0}`)).width('100%').TagContentStyle()
         } else {
-          Text(`不发送心跳包`).width('100%').TagContentStyle()
+          Text($r('app.string.pre_keepalive_off')).width('100%').TagContentStyle()
         }
       }
 
       if (this.vm.isVpnOpen) {
         Column({ space: ConfigColumnSpace }) { //  动态数据
-          Text(`流量`).width('100%').TagStyle()
-          Text(`接受：${this.vm.receiveData(this.index)} 发送：${this.vm.sendData(this.index)}`)
+          Text($r('app.string.common_field_traffic')).width('100%').TagStyle()
+          Text(AppStrings.f('pre_traffic_rx_tx', this.vm.receiveData(this.index), this.vm.sendData(this.index)))
             .width('100%')
             .TagContentStyle()
         }
@@ -614,7 +616,8 @@ struct SwiperTitleLineView {
   }
 }
 
-const date_format = new Intl.DateTimeFormat('zh-CN', {});
+// 日期格式跟随系统区域（多语言）：不硬编码 locale
+const date_format = new Intl.DateTimeFormat(i18n.System.getSystemLocaleInstance().toString(), {});
 
 /**
  * 预览配置界面的 Stream 流 日志
@@ -654,7 +657,7 @@ export struct WGConfigPreViewStreamLogView {
 
       if (this.vm.logData.logs.length == 0) {
         Stack() {
-          Text("还没有获取到日志数据")
+          Text($r('app.string.pre_no_logs'))
         }
         .width('100%')
         .height('100%')
@@ -694,8 +697,8 @@ export struct WGConfigPreViewStreamLogView {
     Row({ space: '8vp' }) {
       Text(`${Timestamp.from(log.timestamp).format('yyyy-MM-dd HH:mm:ss SSS')}`).layoutWeight(0)
       Text(`${log.peerIndex + 1}`).layoutWeight(0)
-      Text(`${log.direction == StreamDirection.RECEIVE ? "接收" : "发送"}`).layoutWeight(0)
-      Text(`${this.getMessageTypeString(log.messageType)}`).layoutWeight(0)
+      Text(log.direction == StreamDirection.RECEIVE ? $r('app.string.pre_dir_rx') : $r('app.string.pre_dir_tx')).layoutWeight(0)
+      Text(this.getMessageTypeString(log.messageType)).layoutWeight(0)
     }
     .padding({
       left: '8vp',
@@ -703,18 +706,18 @@ export struct WGConfigPreViewStreamLogView {
     })
   }
 
-  getMessageTypeString(type: MessageType): string {
+  getMessageTypeString(type: MessageType): ResourceStr {
     switch (type) {
       case MessageType.HANDSHAKE_INITIATION:
-        return "握手初始化"
+        return $r('app.string.pre_hs_init')
       case MessageType.HANDSHAKE_RESPONSE:
-        return "握手响应"
+        return $r('app.string.pre_hs_resp')
       case MessageType.HANDSHAKE_COOKIE:
         return "Cookie"
       case MessageType.DATA:
-        return "数据"
+        return $r('app.string.pre_data')
       default:
-        return "未知数据"
+        return $r('app.string.pre_unknown')
     }
   }
 }

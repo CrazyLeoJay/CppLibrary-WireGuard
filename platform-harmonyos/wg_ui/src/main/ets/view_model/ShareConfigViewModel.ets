@@ -25,6 +25,7 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { http } from '@kit.NetworkKit';
 import { ShareDebugRecordInfo } from '../ability/WGShareExtAbility';
 import { MainUiConfig } from './WGMainViewModel';
+import { AppStrings } from '../utils/AppStrings';
 
 const TAG = 'ShareConfigViewModel';
 
@@ -333,7 +334,8 @@ export default class ShareConfigViewModel {
    * 获取添加目标列表描述文字
    */
   getTargetFilterModeText(): string {
-    return this.targetFilterMode === AppFilterMode.INCLUDED ? '白名单' : '黑名单';
+    return this.targetFilterMode === AppFilterMode.INCLUDED
+      ? AppStrings.s('share_filter_white_name') : AppStrings.s('share_filter_black_name');
   }
 
   onConfigSelected(index: number): void {
@@ -354,15 +356,15 @@ export default class ShareConfigViewModel {
   confirmAdd(): void {
     if (this.previewMode) {
       // 预览模式仅用于调整UI，配置列表为假数据，禁止按 index 写真实库
-      this.showPromptMessage('预览模式：仅展示界面，不执行添加');
+      this.showPromptMessage(AppStrings.s('share_preview_only'));
       return;
     }
     if (this.selectedIndex < 0 || this.selectedIndex >= this.configs.length) {
-      this.showPromptMessage('请先选择一个配置');
+      this.showPromptMessage(AppStrings.s('share_pick_config'));
       return;
     }
     if (!this.bundleName || this.bundleName.length === 0) {
-      this.showPromptMessage('无法从分享内容中解析应用包名');
+      this.showPromptMessage(AppStrings.s('share_no_bundle_short'));
       return;
     }
 
@@ -370,10 +372,11 @@ export default class ShareConfigViewModel {
     const bundleName = this.bundleName;
     const target = this.targetFilterMode === AppFilterMode.INCLUDED
       ? AppFilterMode.INCLUDED : AppFilterMode.EXCLUDED;
-    const targetText = target === AppFilterMode.INCLUDED ? '白名单' : '黑名单';
+    const targetText = target === AppFilterMode.INCLUDED
+      ? AppStrings.s('share_filter_white_name') : AppStrings.s('share_filter_black_name');
 
     if (this.isDuplicate(config, bundleName, target)) {
-      this.showPromptMessage(`包名 "${bundleName}" 已存在于配置 "${config.name}" 的${targetText}中`);
+      this.showPromptMessage(AppStrings.f('share_dup', bundleName, config.name, targetText));
       return;
     }
 
@@ -415,15 +418,15 @@ export default class ShareConfigViewModel {
 
       const displayName = this.appName.length > 0 ? `${this.appName} (${bundleName})` : bundleName;
       const enabledHint = this.getFilterMode(config) === AppFilterMode.NONE
-        ? '，过滤未启用（可在配置中开启）' : '';
-      this.showPromptMessage(`已将 "${displayName}" 添加到配置 "${config.name}" 的${targetText}${enabledHint}`);
+        ? AppStrings.s('share_added_filter_off') : '';
+      this.showPromptMessage(AppStrings.f('share_added', displayName, config.name, targetText, enabledHint));
 
       setTimeout(() => {
         this.closeSession();
       }, 1500);
     } catch (e) {
       LLog.error(TAG, { error: e, message: 'Failed to add bundleName to config' });
-      this.showPromptMessage('添加失败，请重试');
+      this.showPromptMessage(AppStrings.s('share_add_failed'));
     } finally {
       this.isAdding = false;
     }

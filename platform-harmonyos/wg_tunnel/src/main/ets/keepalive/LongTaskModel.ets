@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
+import { WgStrings } from '../tools/WgStrings';
 import { bundleManager, common, wantAgent, WantAgent } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { notificationManager } from '@kit.NotificationKit';
@@ -131,15 +132,15 @@ function formatDuration(startTime: number): string {
   const seconds: number = totalSeconds % 60;
   let text: string = '';
   if (days > 0) {
-    text += `${days}天`;
+    text += `${days}${WgStrings.s('notify_day')}`;
   }
   if (hours > 0) {
-    text += `${hours}时`;
+    text += `${hours}${WgStrings.s('notify_hour')}`;
   }
   if (minutes > 0 || text.length > 0) {
-    text += `${minutes}分`;
+    text += `${minutes}${WgStrings.s('notify_min')}`;
   }
-  text += `${seconds}秒`;
+  text += `${seconds}${WgStrings.s('notify_sec')}`;
   return text;
 }
 
@@ -367,13 +368,13 @@ export class LongTaskModel {
 
     if (this.vpnData.serviceStopped) {
       if (this.vpnData.configName) {
-        lines.push(`配置: ${this.vpnData.configName}`);
+        lines.push(WgStrings.f('notify_cfg_name', this.vpnData.configName));
       }
-      lines.push('VPN服务已停止');
+      lines.push(WgStrings.s('notify_stopped'));
       if (state.startTime != undefined) {
-        lines.push(`运行时长: ${formatDuration(state.startTime)}`);
+        lines.push(WgStrings.f('notify_uptime', formatDuration(state.startTime)));
       }
-      lines.push('VEA进程保持存活，可快速切换配置');
+      lines.push(WgStrings.s('notify_vea_alive'));
       return lines;
     }
 
@@ -383,7 +384,7 @@ export class LongTaskModel {
     }
 
     if (state.startTime != undefined) {
-      lines.push(`运行时长: ${formatDuration(state.startTime)}`);
+      lines.push(WgStrings.f('notify_uptime', formatDuration(state.startTime)));
     }
 
     // 按peerIndex排序，确保通知中Peer顺序稳定
@@ -404,21 +405,21 @@ export class LongTaskModel {
       if (!log) {
         continue;
       }
-      const ip = this.vpnData.connectedIps[peerIndex] ?? '未知';
+      const ip = this.vpnData.connectedIps[peerIndex] ?? WgStrings.s('notify_unknown');
       const rx = WireGuard.Tools.bytesToString(log.sc.receiveTotal);
       const tx = WireGuard.Tools.bytesToString(log.sc.sendTotal);
 
       const handshakeTs = this.vpnData.lastHandshakeTime.get(peerIndex);
-      const handshakeStr = handshakeTs != undefined ? formatTime(handshakeTs) : '无';
+      const handshakeStr = handshakeTs != undefined ? formatTime(handshakeTs) : WgStrings.s('notify_none');
 
       const endpoint = this.vpnData.targetEndpoints[peerIndex];
       const label = endpoint ? `→${endpoint}` : '';
-      lines.push(`P${peerIndex}: ↓${rx} ↑${tx} 握手:${handshakeStr}`);
+      lines.push(`P${peerIndex}: ↓${rx} ↑${tx} ${WgStrings.f('notify_hs_fmt', handshakeStr)}`);
     }
 
     // 无数据时的占位提示
     if (lines.length <= 2 && state.startTime != undefined) {
-      lines.push('等待连接数据...');
+      lines.push(WgStrings.s('notify_waiting'));
     }
 
    return lines;
@@ -452,9 +453,9 @@ export class LongTaskModel {
         content: {
           notificationContentType: notificationManager.ContentType.NOTIFICATION_CONTENT_MULTILINE,
           multiLine: {
-            title: this.vpnData.configName ? `${this.vpnData.configName} - VPN运行中` : 'WireGuard VPN 运行中',
-            text: lines.length > 0 ? lines[0] : 'VPN运行中',
-            briefText: 'VPN运行中',
+            title: this.vpnData.configName ? WgStrings.f('notify_title_named', this.vpnData.configName) : WgStrings.s('notify_title_plain'),
+            text: lines.length > 0 ? lines[0] : WgStrings.s('notify_running'),
+            briefText: WgStrings.s('notify_running'),
             longTitle: 'WireGuard VPN',
             lines: lines,
           }

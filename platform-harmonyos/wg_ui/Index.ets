@@ -9,3 +9,5 @@ export * from './src/main/ets/ui/WGImmersiveMaterial';
 export * from './src/main/ets/view_model/VpnToggleService';
 export * from './src/main/ets/custom/WGCustomGate';
 
+export { AppStrings } from './src/main/ets/utils/AppStrings';
+

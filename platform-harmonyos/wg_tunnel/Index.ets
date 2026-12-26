@@ -32,6 +32,8 @@ export { SortColumnName, QueryWhere } from './src/main/ets/model/db/WGDao';
 
 export { LLog } from './src/main/ets/tools/LLog';
 
+export { WgStrings } from './src/main/ets/tools/WgStrings';
+
 export * from './src/main/ets/error/WGAppException';
 
 export * from './src/main/ets/error/WGEventThrow';

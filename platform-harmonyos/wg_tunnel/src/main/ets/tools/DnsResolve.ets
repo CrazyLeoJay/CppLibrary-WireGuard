@@ -15,6 +15,7 @@
  */
 
 import native from 'libwg_tunnel.so';
+import { WgStrings } from './WgStrings';
 import { connection } from '@kit.NetworkKit';
 import { DnsResolveMode, DnsScope, WebSitePoint } from '../model/entity/napi_entity';
 import { LLog } from './LLog';
@@ -123,7 +124,7 @@ export async function dnsResolveDetailed(domain: string, mode: DnsResolveMode,
     LLog.warn(TAG, `核心解析接口不可用，退回本地解析流程: domain=${domain}, error=${errMsg}`)
   }
   const localAddress = await dnsResolveLocal(domain, mode, scope);
-  return { address: localAddress, source: '本地流程', note: '' } as ResolveOutcome;
+  return { address: localAddress, source: WgStrings.s('dns_source_local'), note: '' } as ResolveOutcome;
 }
 
 /**
@@ -208,28 +209,28 @@ export async function runDnsResolveTest(host: string, mode: DnsResolveMode, scop
   const local: string[] = settledOf(settled[0], []);
   const dnsList: string[] = settledOf(settled[1], []);
   // 系统解析器说不出自己用的是哪台 DNS：用当前网络的 DNS 列表标出来
-  const systemDns = dnsList.length > 0 ? `系统 DNS ${dnsList.join(', ')}` : '系统 DNS';
+  const systemDns = dnsList.length > 0 ? WgStrings.f('dns_system_fmt', dnsList.join(', ')) : WgStrings.s('dns_system_plain');
   const authority: AuthoritativeOutcome = settledOf(settled[2],
     { address: '', server: '' } as AuthoritativeOutcome);
   const adopted: ResolveOutcome = settledOf(settled[3],
     { address: '', source: '', note: '' } as ResolveOutcome);
   return [
     {
-      label: '本地',
+      label: WgStrings.s('dns_label_local'),
       server: systemDns,
       result: local.join(', '),
       failed: settled[0].status !== 'fulfilled' || local.length === 0,
       note: ''
     } as DnsTestRow,
     {
-      label: '权威',
-      server: authority.server.length > 0 ? authority.server : '域名的权威服务器',
+      label: WgStrings.s('dns_label_auth'),
+      server: authority.server.length > 0 ? authority.server : WgStrings.s('dns_auth_fallback'),
       result: authority.address,
       failed: settled[2].status !== 'fulfilled',
       note: ''
     } as DnsTestRow,
     {
-      label: '采用',
+      label: WgStrings.s('dns_label_adopted'),
       server: adopted.source === '系统' ? systemDns : adopted.source,
       result: adopted.address,
       failed: settled[3].status !== 'fulfilled',
@@ -347,19 +348,19 @@ async function applyDnsScope(domain: string, ip: string, scope: DnsScope): Promi
 export function formatDnsError(e: Error | string): string {
   const raw = typeof e === 'string' ? e : e.message;
   if (raw.includes('No address associated') || raw.includes('无IPv4') || raw.includes('无IPv6')) {
-    return '该域名没有对应类型的IP地址';
+    return WgStrings.s('dns_err_no_ip');
   }
   if (raw.includes('Temporary failure')) {
-    return 'DNS服务器暂时不可用，请检查网络';
+    return WgStrings.s('dns_err_server_unavailable');
   }
   if (raw.includes('Network is unreachable') || raw.includes('网络不可达')) {
-    return '网络不可达，请检查网络连接';
+    return WgStrings.s('dns_err_unreachable');
   }
   if (raw.includes('Name or service not known') || raw.includes('域名无法识别')) {
-    return '域名无法识别，请检查域名拼写';
+    return WgStrings.s('dns_err_not_known');
   }
   if (raw.includes('地址族')) {
-    return '该域名没有对应类型的IP地址';
+    return WgStrings.s('dns_err_no_ip');
   }
   if (raw.includes('2100002') || raw.includes('2101007')) {
     return '网络不可用，请检查网络连接';

@@ -1,0 +1,36 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "module description"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "description"
+    },
+    {
+      "name": "vpn_notification_title",
+      "value": "VPN is running"
+    },
+    {
+      "name": "vpn_notification_text",
+      "value": "WireGuard VPN is running in the background"
+    },
+    {
+      "name": "perm_reason_read_pasteboard",
+      "value": "Used to read AppGallery links from the clipboard and parse package names automatically; you can still enter package names manually without this permission"
+    },
+    {
+      "name": "vpn_error_prefix",
+      "value": "VPN connection error: %1$s"
+    },
+    {
+      "name": "vpn_error_unknown",
+      "value": "VPN connection error, unknown cause"
+    },
+    {
+      "name": "vpn_error_plain",
+      "value": "VPN connection error"
+    }
+  ]
+}

@@ -19,6 +19,18 @@
     {
       "name": "perm_reason_read_pasteboard",
       "value": "用于从剪贴板读取应用市场链接并自动解析应用包名，无此权限时仍可手动输入包名"
+    },
+    {
+      "name": "vpn_error_prefix",
+      "value": "VPN连接异常：%1$s"
+    },
+    {
+      "name": "vpn_error_unknown",
+      "value": "VPN连接异常，原因未知"
+    },
+    {
+      "name": "vpn_error_plain",
+      "value": "VPN连接异常"
     }
   ]
 }

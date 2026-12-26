@@ -19,6 +19,170 @@
     {
       "name": "page_show",
       "value": "page from package"
+    },
+    {
+      "name": "notify_day",
+      "value": "天"
+    },
+    {
+      "name": "notify_hour",
+      "value": "时"
+    },
+    {
+      "name": "notify_min",
+      "value": "分"
+    },
+    {
+      "name": "notify_sec",
+      "value": "秒"
+    },
+    {
+      "name": "notify_cfg_name",
+      "value": "配置: %1$s"
+    },
+    {
+      "name": "notify_stopped",
+      "value": "VPN服务已停止"
+    },
+    {
+      "name": "notify_uptime",
+      "value": "运行时长: %1$s"
+    },
+    {
+      "name": "notify_vea_alive",
+      "value": "VEA进程保持存活，可快速切换配置"
+    },
+    {
+      "name": "notify_unknown",
+      "value": "未知"
+    },
+    {
+      "name": "notify_none",
+      "value": "无"
+    },
+    {
+      "name": "notify_hs_fmt",
+      "value": "握手:%1$s"
+    },
+    {
+      "name": "notify_waiting",
+      "value": "等待连接数据..."
+    },
+    {
+      "name": "notify_title_named",
+      "value": "%1$s - VPN运行中"
+    },
+    {
+      "name": "notify_title_plain",
+      "value": "WireGuard VPN 运行中"
+    },
+    {
+      "name": "notify_running",
+      "value": "VPN运行中"
+    },
+    {
+      "name": "dns_label_local",
+      "value": "本地"
+    },
+    {
+      "name": "dns_label_auth",
+      "value": "权威"
+    },
+    {
+      "name": "dns_label_adopted",
+      "value": "采用"
+    },
+    {
+      "name": "dns_auth_fallback",
+      "value": "域名的权威服务器"
+    },
+    {
+      "name": "dns_system_fmt",
+      "value": "系统 DNS %1$s"
+    },
+    {
+      "name": "dns_system_plain",
+      "value": "系统 DNS"
+    },
+    {
+      "name": "dns_err_no_ip",
+      "value": "该域名没有对应类型的IP地址"
+    },
+    {
+      "name": "dns_err_server_unavailable",
+      "value": "DNS服务器暂时不可用，请检查网络"
+    },
+    {
+      "name": "dns_err_unreachable",
+      "value": "网络不可达，请检查网络连接"
+    },
+    {
+      "name": "dns_err_not_known",
+      "value": "域名无法识别，请检查域名拼写"
+    },
+    {
+      "name": "dns_source_local",
+      "value": "本地流程"
+    },
+    {
+      "name": "peer_toast_endpoint_empty",
+      "value": "对端地址为空"
+    },
+    {
+      "name": "peer_not_domain",
+      "value": "对端地址不是域名，无需DNS解析"
+    },
+    {
+      "name": "status_starting",
+      "value": "启动VPN中…"
+    },
+    {
+      "name": "status_stopping",
+      "value": "关闭中…"
+    },
+    {
+      "name": "status_stopped",
+      "value": "关闭成功"
+    },
+    {
+      "name": "status_socket_error_fmt",
+      "value": "Socket异常：%1$s"
+    },
+    {
+      "name": "status_handshake_ok",
+      "value": "握手成功，已连接"
+    },
+    {
+      "name": "status_connected_fmt",
+      "value": "已连接 · 收%1$s 发%2$s"
+    },
+    {
+      "name": "status_handshake_sent",
+      "value": "已发起握手，等待响应…"
+    },
+    {
+      "name": "status_service_started",
+      "value": "服务已启动，等待握手…"
+    },
+    {
+      "name": "status_gap_none",
+      "value": "无"
+    },
+    {
+      "name": "status_gap_now",
+      "value": "刚刚"
+    },
+    {
+      "name": "status_gap_sec",
+      "value": "%1$s秒前"
+    },
+    {
+      "name": "status_gap_min",
+      "value": "%1$s分钟前"
+    },
+    {
+      "name": "status_gap_hour",
+      "value": "%1$s小时前"
     }
   ]
 }

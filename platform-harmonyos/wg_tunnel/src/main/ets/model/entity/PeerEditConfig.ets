@@ -15,6 +15,7 @@
  *
  */
 import { LLog, DnsResolveMode, DnsScope, SiteUrlType, WebSitePoint, WireGuard } from '../../../../../Index';
+import { WgStrings } from '../../tools/WgStrings';
 import { formatDnsError, getDnsMode, getDnsScope, getResolveDnsServers, parseResolveDnsServers, ResolveDnsEntry, ResolveDnsEntryType, classifyResolveDnsServers, domainResolveDnsHint, invalidResolveDnsMessage, DnsTestRow, runDnsResolveTest } from '../../tools/DnsResolve';
 import { AddressType } from '../ParamsRegex';
 import { UIContext } from '@kit.ArkUI';
@@ -149,12 +150,12 @@ export default class PeerEditConfig {
     this.dnsTestRows = [];
     const host = this.extractHostFromAddress();
     if (!host) {
-      context.getPromptAction().showToast({ message: "对端地址为空" });
+      context.getPromptAction().showToast({ message: WgStrings.s('peer_toast_endpoint_empty') });
       return false;
     }
     const isIp = await WireGuard.Tools.isIpAddress(host);
     if (isIp) {
-      context.getPromptAction().showToast({ message: "对端地址不是域名，无需DNS解析" });
+      context.getPromptAction().showToast({ message: WgStrings.s('peer_not_domain') });
       return false;
     }
     try {

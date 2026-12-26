@@ -19,6 +19,7 @@ import BuildProfile from '../../../../BuildProfile';
 import { ShareDebugRecordInfo } from '../ability/WGShareExtAbility';
 import ShareConfigViewModel from '../view_model/ShareConfigViewModel';
 import { panelMaterial, supportsImmersiveMaterial } from '../ui/WGImmersiveMaterial';
+import { AppStrings } from '../utils/AppStrings';
 
 const TAG = 'ShareConfigView';
 
@@ -31,7 +32,7 @@ struct ShareConfigContent {
   build() {
     Column({ space: '16vp' }) {
       // 标题
-      Text('分享到 WireGuard')
+      Text($r('app.string.share_title'))
         .fontSize('20fp')
         .fontWeight(FontWeight.Bold)
         .width('100%')
@@ -94,7 +95,7 @@ struct ShareConfigContent {
     // 百分比布局吞掉，导致 DEBUG 面板全宽出血、与其他卡片边距不一致
     Column() {
       Column({ space: '8vp' }) {
-        Text('DEBUG 分享数据')
+        Text($r('app.string.share_debug_data'))
           .fontSize('12fp')
           .fontColor($r('app.color.share_debug_accent'))
           .fontWeight(FontWeight.Bold)
@@ -224,17 +225,17 @@ struct ShareConfigContent {
       SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
         .fontSize('32fp')
         .fontColor([$r('app.color.wg_state_busy')])
-      Text('无法解析应用包名')
+      Text($r('app.string.share_no_bundle_title'))
         .fontSize('16fp')
         .fontWeight(FontWeight.Medium)
         .width('100%')
         .textAlign(TextAlign.Center)
-      Text('未能从分享内容中提取应用包名，请确认分享来源包含应用市场链接或包名信息。')
+      Text($r('app.string.share_no_bundle_desc'))
         .fontSize('14fp')
         .fontColor($r('app.color.share_secondary_text'))
         .width('100%')
         .textAlign(TextAlign.Center)
-      Button('关闭')
+      Button($r('app.string.common_close'))
         .type(ButtonType.Normal)
         .backgroundColor($r('app.color.share_btn_warning_bg'))
         .fontColor($r('app.color.share_primary_text'))
@@ -261,17 +262,17 @@ struct ShareConfigContent {
         .color($r('app.color.wg_new_card_item_select_color'))
     } else if (this.vm.configs.length === 0) {
       Column({ space: '12vp' }) {
-        Text('无可用配置')
+        Text($r('app.string.share_no_configs_title'))
           .fontSize('16fp')
           .fontColor($r('app.color.share_secondary_text'))
           .width('100%')
           .textAlign(TextAlign.Center)
-        Text('请先在 WireGuard 中创建至少一个配置')
+        Text($r('app.string.share_no_configs_desc'))
           .fontSize('14fp')
           .fontColor($r('app.color.share_secondary_text'))
           .width('100%')
           .textAlign(TextAlign.Center)
-        Button('关闭')
+        Button($r('app.string.common_close'))
           .type(ButtonType.Normal)
           .backgroundColor($r('app.color.share_btn_warning_bg'))
           .fontColor($r('app.color.share_primary_text'))
@@ -287,7 +288,7 @@ struct ShareConfigContent {
       .alignItems(HorizontalAlign.Center)
     } else {
       Column({ space: '8vp' }) {
-        Text(this.vm.configs.length === 1 ? '将添加到以下配置' : '请选择要添加到的配置')
+        Text(this.vm.configs.length === 1 ? $r('app.string.share_target_single') : $r('app.string.share_target_multi'))
           .fontSize('14fp')
           .fontColor($r('app.color.share_secondary_text'))
           .width('100%')
@@ -306,7 +307,7 @@ struct ShareConfigContent {
 
         // 底部按钮区
         Row({ space: '12vp' }) {
-          Button('取消')
+          Button($r('app.string.common_cancel'))
             .type(ButtonType.Normal)
             .backgroundColor($r('app.color.share_btn_cancel_bg'))
             .fontColor($r('app.color.share_btn_cancel_text'))
@@ -316,7 +317,7 @@ struct ShareConfigContent {
             .onClick(() => {
               this.vm.cancel();
             })
-          Button('确认添加')
+          Button($r('app.string.share_confirm_add'))
             .type(ButtonType.Normal)
             .backgroundColor($r('app.color.wg_new_card_item_select_color'))
             // 底色深蓝明暗两模式恒同值，文字须恒亮色（浅色模式下用自适应深色文字不可读）
@@ -358,15 +359,15 @@ struct ShareConfigContent {
             .fontSize('16fp')
             .fontWeight(FontWeight.Medium)
           if (this.vm.getFilterMode(config) !== AppFilterMode.NONE) {
-            Text(this.vm.getFilterMode(config) === AppFilterMode.EXCLUDED ? '黑名单模式' : '白名单模式')
+            Text(this.vm.getFilterMode(config) === AppFilterMode.EXCLUDED ? $r('app.string.share_mode_black') : $r('app.string.share_mode_white'))
               .fontSize('12fp')
               .fontColor($r('app.color.share_tertiary_text'))
           } else if (this.vm.selectedIndex === index) {
-            Text('未启用过滤（添加后可在配置中开启）')
+            Text($r('app.string.share_filter_off_hint'))
               .fontSize('12fp')
               .fontColor($r('app.color.wg_state_busy'))
           } else {
-            Text('未启用过滤')
+            Text($r('app.string.share_filter_off'))
               .fontSize('12fp')
               .fontColor($r('app.color.share_tertiary_text'))
           }
@@ -377,7 +378,7 @@ struct ShareConfigContent {
         // 选中行始终可选择目标列表（黑/白名单独立保留，与配置启用状态解耦）
         if (this.vm.selectedIndex === index) {
           Row({ space: '4vp' }) {
-            Text(`添加到${this.vm.getTargetFilterModeText()}`)
+            Text(AppStrings.f('share_add_to', this.vm.getTargetFilterModeText()))
               .fontSize('12fp')
               .fontColor($r('app.color.share_secondary_text'))
             Toggle({ type: ToggleType.Switch, isOn: this.vm.targetFilterMode === AppFilterMode.INCLUDED })

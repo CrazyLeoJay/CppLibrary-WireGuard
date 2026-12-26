@@ -15,6 +15,7 @@
  *
  */
 import WGEditConfigViewModel from '../view_model/WGEditConfigViewModel';
+import { AppStrings } from '../utils/AppStrings';
 import { ClipboardStatus } from '../view_model/WGEditConfigViewModel';
 import { SymbolGlyphModifier } from '@ohos.arkui.modifier';
 import { DiyTextInput as WgCardTextInput } from './component/DiyTextInput';
@@ -53,11 +54,11 @@ export struct WGEditConfigViewNavDest {
         })
       }
     })
-    .title("创建 WireGuard 隧道")
+    .title($r('app.string.edit_title_new'))
     .hideBackButton(false)
     .menus([
       {
-        value: "保存",
+        value: $r('app.string.common_save'),
         symbolIcon: new SymbolGlyphModifier($r('sys.symbol.save')),
         action: () => {
           this.vm.save(this.getUIContext());
@@ -106,7 +107,7 @@ export struct WGNewConfigView {
 
       ListItem() {
         Row() {
-          Text('添加节点')
+          Text($r('app.string.edit_add_peer'))
             .onClick(() => {
               this.vm.addNewPeer();
             })
@@ -132,14 +133,14 @@ struct InterfaceEditCardView {
 
   build() {
     Column({ space: '16vp' }) {
-      Text("本地（Interface）")
+      Text($r('app.string.peer_local_title'))
         .width('100%')
         .layoutGravity(LocalizedAlignment.START)
         .align(Alignment.Start)
-      WgCardTextInput({ inputId: "input1", tag: "名称", inputValue: this.vm.client.deviceName!! })
+      WgCardTextInput({ inputId: "input1", tag: AppStrings.s('common_field_name'), inputValue: this.vm.client.deviceName!! })
       WgCardTextInput({
         inputId: "input2",
-        tag: "私钥",
+        tag: AppStrings.s('common_field_privkey'),
         inputValue: this.vm.client.privateKey!!,
         onInputWillChange: (it) => {
           if (it.content.length > 64) {
@@ -158,9 +159,9 @@ struct InterfaceEditCardView {
       })
       WgCardTextInput({
         inputId: "input3",
-        tag: "公钥",
+        tag: AppStrings.s('common_field_pubkey'),
         inputEnable: false,
-        placeholder: "(生成)",
+        placeholder: AppStrings.s('edit_ph_generate'),
         inputValue: this.vm.client.publicKey!!,
         onNoInputTextClick: () => {
           this.vm.copyPublicKeyToSystem(this.getUIContext());
@@ -169,16 +170,16 @@ struct InterfaceEditCardView {
       Row({ space: '8vp' }) {
         WgCardTextInput({
           inputId: "input4",
-          tag: "局域网 IP 地址",
-          placeholder: "IP/掩码，v4与v6逗号分隔",
+          tag: AppStrings.s('common_field_lan_ip'),
+          placeholder: AppStrings.s('edit_ph_ip_cidr'),
           inputValue: this.vm.client.vpnAddress!!,
           // 宽松字符集（与 Peer 侧一致）：IPv6 冒号/hex 可输入，保存时 readIpAreaList 强校验
           inputFilter: this.vm.inputRegex.noSpace,
         }).layoutWeight(2)
         WgCardTextInput({
           inputId: "input5",
-          tag: "监听端口",
-          placeholder: "(随机)",
+          tag: AppStrings.s('common_field_listen_port'),
+          placeholder: AppStrings.s('edit_ph_random'),
           inputValue: this.vm.client.listenerPort!!,
           inputFilter: this.vm.inputRegex.port,
         })
@@ -189,7 +190,7 @@ struct InterfaceEditCardView {
       Row({ space: '8vp' }) {
         WgCardTextInput({
           inputId: "input6",
-          tag: "DNS 服务器",
+          tag: AppStrings.s('common_field_dns'),
           inputValue: this.vm.client.dnsIps!!,
           inputFilter: this.vm.inputRegex.dns,
         })
@@ -197,7 +198,7 @@ struct InterfaceEditCardView {
         WgCardTextInput({
           inputId: "input7",
           tag: "MTU",
-          placeholder: "(自动)",
+          placeholder: AppStrings.s('edit_ph_auto'),
           inputValue: this.vm.client.mtu!!,
           inputFilter: this.vm.inputRegex.mtu,
         }).layoutWeight(1)
@@ -224,19 +225,19 @@ struct AppFilterEditModule {
 
   get modeHintText(): string {
     if (this.vm.client.filterTab === AppFilterMode.EXCLUDED) {
-      return '黑名单：列出的应用不经过VPN隧道，其他应用走VPN';
+      return AppStrings.s('setting_filter_black_desc');
     }
-    return '白名单：仅列出的应用经过VPN隧道，其他应用不走VPN';
+    return AppStrings.s('setting_filter_white_desc');
   }
 
   get clipboardButtonText(): string {
     if (this.vm.clipboardStatus === ClipboardStatus.HAS_VALUE) {
-      return `从剪贴板获取（${this.vm.clipboardBundleName ?? ''}）`;
+      return AppStrings.f('edit_clipboard_get', this.vm.clipboardBundleName ?? '')
     }
     if (this.vm.clipboardStatus === ClipboardStatus.NO_PERMISSION) {
-      return '从剪贴板获取（无权限）';
+      return AppStrings.s('edit_clipboard_no_perm');
     }
-    return '从剪贴板获取（无值）';
+    return AppStrings.s('edit_clipboard_no_value');
   }
 
   aboutToAppear(): void {
@@ -271,11 +272,11 @@ struct AppFilterEditModule {
     Column({ space: '12vp' }) {
       // 标题行 + 启用状态提示 + Switch（开关仅标识是否启用，配置界面常驻）
       Row({ space: '8vp' }) {
-        Text('应用过滤')
+        Text($r('app.string.setting_app_filter'))
           .fontSize('16fp')
           .fontWeight(FontWeight.Medium)
         Blank().layoutWeight(1)
-        Text(this.isFilterOn ? '已启用' : '未启用')
+        Text(this.isFilterOn ? $r('app.string.common_enabled') : $r('app.string.common_disabled'))
           .fontSize('12fp')
           .fontColor(this.isFilterOn
             ? $r('app.color.wg_theme_primary') : $r('sys.color.font_tertiary'))
@@ -295,8 +296,8 @@ struct AppFilterEditModule {
       Column({ space: '12vp' }) {
         // 模式切换标签行
         Row({ space: '8vp' }) {
-          this.buildModeTab(AppFilterMode.EXCLUDED, '黑名单')
-          this.buildModeTab(AppFilterMode.INCLUDED, '白名单')
+          this.buildModeTab(AppFilterMode.EXCLUDED, AppStrings.s('setting_filter_black'))
+          this.buildModeTab(AppFilterMode.INCLUDED, AppStrings.s('setting_filter_white'))
         }
         .width('100%')
 
@@ -343,7 +344,7 @@ struct AppFilterEditModule {
                 .alignItems(HorizontalAlign.Start)
               } else {
                 // 手动条目：可编辑 TextInput
-                TextInput({ text: it.item.bundleName, placeholder: '输入应用包名' })
+                TextInput({ text: it.item.bundleName, placeholder: AppStrings.s('edit_ph_bundle_name') })
                   .layoutWeight(1)
                   .fontSize('14fp')
                   .borderRadius('6vp')
@@ -381,7 +382,7 @@ struct AppFilterEditModule {
           SymbolGlyph($r('sys.symbol.plus'))
             .fontSize('16fp')
             .fontColor([$r('sys.color.font_tertiary')])
-          Text('添加应用')
+          Text($r('app.string.edit_add_app'))
             .fontSize('14fp')
             .fontColor($r('sys.color.font_tertiary'))
         }
@@ -424,7 +425,7 @@ struct AppFilterEditModule {
         })
 
         // 说明文字
-        Text('长按应用-> 分享->复制 （仅支持应用市场app）\n因系统限制，无法获取已安装应用列表，需手动输入应用包名\n目前还没有其他方式获取包名')
+        Text($r('app.string.edit_app_import_hint'))
           .fontSize('12fp')
           .fontColor($r('sys.color.font_tertiary'))
           .width('100%')
@@ -474,7 +475,7 @@ struct PeerEditCardView {
   build() {
     Column({ space: "16vp" }) {
       Row() {
-        Text(`${this.index + 1}、远程（Peer）`)
+        Text(AppStrings.f('edit_peer_section', `${this.index + 1}`))
         Blank().layoutWeight(1)
         SymbolGlyph($r('sys.symbol.trash'))
           .fontSize('24fp')
@@ -487,14 +488,14 @@ struct PeerEditCardView {
       WgCardTextInput({
         inputValue: this.data.preSharedKey!!,
         inputId: `preShareKey_${this.index}`,
-        tag: "预共享密钥",
-        placeholder: "（可选）"
+        tag: AppStrings.s('common_field_preshared'),
+        placeholder: AppStrings.s('edit_ph_optional')
       })
       WgCardTextInput({
         inputValue: this.data.keepaliveInterval!!,
         inputId: `active_${this.index}`,
-        tag: "连接保活间隔",
-        placeholder: "（可选，不建议设置）",
+        tag: AppStrings.s('edit_tag_keepalive'),
+        placeholder: AppStrings.s('edit_ph_optional_not_advised'),
         inputFilter: this.vm.inputRegex.num,
         funBtnList: [{
           type: "tag",
@@ -525,7 +526,7 @@ struct PeerEditCardView {
       // 仅域名时显示解析偏好四选一、解析范围二选一与解析测试
       if (this.data.isDomain) {
         Column({ space: '8vp' }) {
-          Text("DNS解析偏好")
+          Text($r('app.string.common_dns_preference'))
             .fontSize('14fp')
             .width('100%')
             .layoutGravity(LocalizedAlignment.START)
@@ -538,7 +539,7 @@ struct PeerEditCardView {
           }
           .width('100%')
 
-          Text("解析范围")
+          Text($r('app.string.edit_dns_scope'))
             .fontSize('14fp')
             .width('100%')
             .layoutGravity(LocalizedAlignment.START)
@@ -556,7 +557,7 @@ struct PeerEditCardView {
             inputValue: this.data.resolveDnsServers!!,
             inputId: `resolveDns_${this.index}`,
             tag: "解析DNS",
-            placeholder: "（可选，IP 或域名，逗号分隔）",
+            placeholder: AppStrings.s('edit_ph_dns'),
             inputFilter: this.vm.inputRegex.dns,
           })
           if (this.data.resolveDnsCheckMessage.length > 0) {
@@ -572,7 +573,7 @@ struct PeerEditCardView {
 
         // 解析测试按钮（随解析偏好一起显示/隐藏）
         Row() {
-          Button("解析测试", { type: ButtonType.Normal })
+          Button($r('app.string.common_dns_test'), { type: ButtonType.Normal })
             .fontSize('14fp')
             .fontColor(Color.White)
             .backgroundColor($r('app.color.wg_new_card_item_select_color'))
@@ -594,7 +595,7 @@ struct PeerEditCardView {
       WgCardTextInput({
         inputValue: this.data.allowedIpsInput!!,
         inputId: `ipArea_${this.index}`,
-        tag: "路由的IP地址（段）",
+        tag: AppStrings.s('common_field_routes'),
         inputFilter: this.vm.inputRegex.noSpace,
       })
       // 实时告警：路由段含IPv6而接口局域网IP无IPv6（如华硕导出0.0.0.0/0,::/0配纯v4接口），

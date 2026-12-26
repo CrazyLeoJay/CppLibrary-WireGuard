@@ -1,0 +1,188 @@
+{
+  "string": [
+    {
+      "name": "perm_reason_internet",
+      "value": "Для установки Socket-соединений протокола WireGuard"
+    },
+    {
+      "name": "keep_background_running_description",
+      "value": "Необходимо для длительной работы приложения в фоне и предоставления VPN-сервиса"
+    },
+    {
+      "name": "reason_running_info",
+      "value": "Использует VPN для предоставления сервиса туннеля WireGuard"
+    },
+    {
+      "name": "perm_reason_vpn",
+      "value": "Для установления VPN-туннеля WireGuard и предоставления сервиса"
+    },
+    {
+      "name": "page_show",
+      "value": "page from package"
+    },
+    {
+      "name": "notify_day",
+      "value": "д"
+    },
+    {
+      "name": "notify_hour",
+      "value": "ч"
+    },
+    {
+      "name": "notify_min",
+      "value": "мин"
+    },
+    {
+      "name": "notify_sec",
+      "value": "с"
+    },
+    {
+      "name": "notify_cfg_name",
+      "value": "Конфигурация: %1$s"
+    },
+    {
+      "name": "notify_stopped",
+      "value": "VPN-служба остановлена"
+    },
+    {
+      "name": "notify_uptime",
+      "value": "Время работы: %1$s"
+    },
+    {
+      "name": "notify_vea_alive",
+      "value": "Процесс VEA сохранён для быстрого переключения конфигураций"
+    },
+    {
+      "name": "notify_unknown",
+      "value": "неизвестно"
+    },
+    {
+      "name": "notify_none",
+      "value": "—"
+    },
+    {
+      "name": "notify_hs_fmt",
+      "value": "Рукопожатие: %1$s"
+    },
+    {
+      "name": "notify_waiting",
+      "value": "Ожидание данных подключения..."
+    },
+    {
+      "name": "notify_title_named",
+      "value": "%1$s — VPN работает"
+    },
+    {
+      "name": "notify_title_plain",
+      "value": "WireGuard VPN работает"
+    },
+    {
+      "name": "notify_running",
+      "value": "VPN работает"
+    },
+    {
+      "name": "dns_label_local",
+      "value": "Локальный"
+    },
+    {
+      "name": "dns_label_auth",
+      "value": "Авторитарный"
+    },
+    {
+      "name": "dns_label_adopted",
+      "value": "Используемый"
+    },
+    {
+      "name": "dns_auth_fallback",
+      "value": "Авторитарные серверы домена"
+    },
+    {
+      "name": "dns_system_fmt",
+      "value": "Системный DNS %1$s"
+    },
+    {
+      "name": "dns_system_plain",
+      "value": "Системный DNS"
+    },
+    {
+      "name": "dns_err_no_ip",
+      "value": "У домена нет IP-адреса запрошенного типа"
+    },
+    {
+      "name": "dns_err_server_unavailable",
+      "value": "DNS-сервер временно недоступен; проверьте сеть"
+    },
+    {
+      "name": "dns_err_unreachable",
+      "value": "Сеть недоступна; проверьте подключение"
+    },
+    {
+      "name": "dns_err_not_known",
+      "value": "Домен не распознан; проверьте написание"
+    },
+    {
+      "name": "dns_source_local",
+      "value": "Локальный резолвер"
+    },
+    {
+      "name": "peer_toast_endpoint_empty",
+      "value": "Адрес узла пуст"
+    },
+    {
+      "name": "peer_not_domain",
+      "value": "Адрес узла — не домен, резолвить не нужно"
+    },
+    {
+      "name": "status_starting",
+      "value": "Запуск VPN…"
+    },
+    {
+      "name": "status_stopping",
+      "value": "Остановка…"
+    },
+    {
+      "name": "status_stopped",
+      "value": "Остановлено"
+    },
+    {
+      "name": "status_socket_error_fmt",
+      "value": "Ошибка сокета: %1$s"
+    },
+    {
+      "name": "status_handshake_ok",
+      "value": "Рукопожатие успешно, подключено"
+    },
+    {
+      "name": "status_connected_fmt",
+      "value": "Подключено · приём %1$s отправка %2$s"
+    },
+    {
+      "name": "status_handshake_sent",
+      "value": "Handshake отправлен, ожидание ответа…"
+    },
+    {
+      "name": "status_service_started",
+      "value": "Служба запущена, ожидание handshake…"
+    },
+    {
+      "name": "status_gap_none",
+      "value": "—"
+    },
+    {
+      "name": "status_gap_now",
+      "value": "только что"
+    },
+    {
+      "name": "status_gap_sec",
+      "value": "%1$s с назад"
+    },
+    {
+      "name": "status_gap_min",
+      "value": "%1$s мин назад"
+    },
+    {
+      "name": "status_gap_hour",
+      "value": "%1$s ч назад"
+    }
+  ]
+}

@@ -1,0 +1,188 @@
+{
+  "string": [
+    {
+      "name": "perm_reason_internet",
+      "value": "Used to establish Socket connections for the WireGuard protocol"
+    },
+    {
+      "name": "keep_background_running_description",
+      "value": "Required to keep the app running in the background to provide the VPN service"
+    },
+    {
+      "name": "reason_running_info",
+      "value": "Uses a VPN to provide a WireGuard tunnel service"
+    },
+    {
+      "name": "perm_reason_vpn",
+      "value": "Used to establish a WireGuard VPN tunnel to provide the service"
+    },
+    {
+      "name": "page_show",
+      "value": "page from package"
+    },
+    {
+      "name": "notify_day",
+      "value": "d"
+    },
+    {
+      "name": "notify_hour",
+      "value": "h"
+    },
+    {
+      "name": "notify_min",
+      "value": "m"
+    },
+    {
+      "name": "notify_sec",
+      "value": "s"
+    },
+    {
+      "name": "notify_cfg_name",
+      "value": "Config: %1$s"
+    },
+    {
+      "name": "notify_stopped",
+      "value": "VPN service stopped"
+    },
+    {
+      "name": "notify_uptime",
+      "value": "Uptime: %1$s"
+    },
+    {
+      "name": "notify_vea_alive",
+      "value": "VEA process stays alive for fast config switching"
+    },
+    {
+      "name": "notify_unknown",
+      "value": "unknown"
+    },
+    {
+      "name": "notify_none",
+      "value": "—"
+    },
+    {
+      "name": "notify_hs_fmt",
+      "value": "HS: %1$s"
+    },
+    {
+      "name": "notify_waiting",
+      "value": "Waiting for connection data..."
+    },
+    {
+      "name": "notify_title_named",
+      "value": "%1$s - VPN running"
+    },
+    {
+      "name": "notify_title_plain",
+      "value": "WireGuard VPN running"
+    },
+    {
+      "name": "notify_running",
+      "value": "VPN running"
+    },
+    {
+      "name": "dns_label_local",
+      "value": "Local"
+    },
+    {
+      "name": "dns_label_auth",
+      "value": "Authoritative"
+    },
+    {
+      "name": "dns_label_adopted",
+      "value": "Adopted"
+    },
+    {
+      "name": "dns_auth_fallback",
+      "value": "Domain's authoritative servers"
+    },
+    {
+      "name": "dns_system_fmt",
+      "value": "System DNS %1$s"
+    },
+    {
+      "name": "dns_system_plain",
+      "value": "System DNS"
+    },
+    {
+      "name": "dns_err_no_ip",
+      "value": "No IP address of the requested type for this domain"
+    },
+    {
+      "name": "dns_err_server_unavailable",
+      "value": "DNS server temporarily unavailable; check the network"
+    },
+    {
+      "name": "dns_err_unreachable",
+      "value": "Network unreachable; check the connection"
+    },
+    {
+      "name": "dns_err_not_known",
+      "value": "Domain not recognized; check the spelling"
+    },
+    {
+      "name": "dns_source_local",
+      "value": "Local resolver"
+    },
+    {
+      "name": "peer_toast_endpoint_empty",
+      "value": "Peer address is empty"
+    },
+    {
+      "name": "peer_not_domain",
+      "value": "Peer address is not a domain; no DNS resolve needed"
+    },
+    {
+      "name": "status_starting",
+      "value": "Starting VPN…"
+    },
+    {
+      "name": "status_stopping",
+      "value": "Stopping…"
+    },
+    {
+      "name": "status_stopped",
+      "value": "Stopped"
+    },
+    {
+      "name": "status_socket_error_fmt",
+      "value": "Socket error: %1$s"
+    },
+    {
+      "name": "status_handshake_ok",
+      "value": "Handshake OK, connected"
+    },
+    {
+      "name": "status_connected_fmt",
+      "value": "Connected · Rx %1$s Tx %2$s"
+    },
+    {
+      "name": "status_handshake_sent",
+      "value": "Handshake sent, awaiting response…"
+    },
+    {
+      "name": "status_service_started",
+      "value": "Service started, awaiting handshake…"
+    },
+    {
+      "name": "status_gap_none",
+      "value": "—"
+    },
+    {
+      "name": "status_gap_now",
+      "value": "just now"
+    },
+    {
+      "name": "status_gap_sec",
+      "value": "%1$ss ago"
+    },
+    {
+      "name": "status_gap_min",
+      "value": "%1$s min ago"
+    },
+    {
+      "name": "status_gap_hour",
+      "value": "%1$sh ago"
+    }
+  ]
+}

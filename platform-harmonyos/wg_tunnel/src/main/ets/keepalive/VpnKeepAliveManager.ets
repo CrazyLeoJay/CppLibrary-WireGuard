@@ -27,6 +27,7 @@ import { MessageType, StreamDirection, StreamLogMessage } from '../model/entity/
 import { SubEventCancel } from '../model/WGEvent';
 import { longTaskModel, ContinuousTaskState } from './LongTaskModel';
 import { SingleFlightLoop } from './SingleFlightLoop';
+import { WgStrings } from '../tools/WgStrings';
 
 const TAG = 'VpnKeepAliveMgr';
 
@@ -275,10 +276,68 @@ export enum VpnRunPhase {
 }
 
 /**
- * VPN运行状态条数据源（AppStorageV2全局缓存）
+ * 状态条文案包（多语言）：buildStatusText/formatGapBefore 经此参数取文案，
+ * 默认为中文常量包（LocalUnit 单测不依赖 resourceManager）；
+ * UI 层用 vpnStatusTextsFromResources() 按当前应用语言构造。
+ * 含变量文案用 %1$s/%2$s 占位（本类 fill 按序填充）。
+ */
+export interface VpnStatusTexts {
+  starting: string;
+  stopping: string;
+  stopped: string;
+  socketErrorFmt: string;
+  handshakeOk: string;
+  connectedFmt: string;
+  handshakeSent: string;
+  serviceStarted: string;
+  gapNone: string;
+  gapNow: string;
+  gapSecFmt: string;
+  gapMinFmt: string;
+  gapHourFmt: string;
+}
+
+/** 中文默认文案包（回落与单测基准；断言锁定值见 VpnRunStatusText.test.ets） */
+export const DEFAULT_VPN_STATUS_TEXTS: VpnStatusTexts = {
+  starting: '启动VPN中…',
+  stopping: '关闭中…',
+  stopped: '关闭成功',
+  socketErrorFmt: 'Socket异常：%1$s',
+  handshakeOk: '握手成功，已连接',
+  connectedFmt: '已连接 · 收%1$s 发%2$s',
+  handshakeSent: '已发起握手，等待响应…',
+  serviceStarted: '服务已启动，等待握手…',
+  gapNone: '无',
+  gapNow: '刚刚',
+  gapSecFmt: '%1$s秒前',
+  gapMinFmt: '%1$s分钟前',
+  gapHourFmt: '%1$s小时前',
+};
+
+/** 按当前应用语言构造状态条文案包（资源键 status_*，定义在 wg_tunnel 资源） */
+export function vpnStatusTextsFromResources(): VpnStatusTexts {
+  return {
+    starting: WgStrings.s('status_starting'),
+    stopping: WgStrings.s('status_stopping'),
+    stopped: WgStrings.s('status_stopped'),
+    socketErrorFmt: WgStrings.s('status_socket_error_fmt'),
+    handshakeOk: WgStrings.s('status_handshake_ok'),
+    connectedFmt: WgStrings.s('status_connected_fmt'),
+    handshakeSent: WgStrings.s('status_handshake_sent'),
+    serviceStarted: WgStrings.s('status_service_started'),
+    gapNone: WgStrings.s('status_gap_none'),
+    gapNow: WgStrings.s('status_gap_now'),
+    gapSecFmt: WgStrings.s('status_gap_sec'),
+    gapMinFmt: WgStrings.s('status_gap_min'),
+    gapHourFmt: WgStrings.s('status_gap_hour'),
+  };
+}
+
+/**
+ * VPN运行状态条数据（AppStorageV2连接，UI直读响应式）
  *
- * 由保活管理器既有的两条订阅统一写入，UI只读：
- * - subscribeVpnStreamLogs：成功流日志=活性证据（入站成功=心跳，握手响应=连接成功），
+ * 数据源（两条既有订阅写入，不新开订阅）：
+ * - subscribeVpnStreamLogs：成功入站=心跳时刻/握手响应成功=连接确认/
  *   SOCKET_ERROR=链路异常（socket连接不成功的提示来源）；
  * - subscribeVpnChange：START_VPN=新会话开启（重置握手/心跳，等待连接确认），
  *   进程关闭/服务停止/异常=会话结束。
@@ -405,19 +464,24 @@ export class VpnRunStatusState {
    * Socket异常/收发时间也不回显，保证"启动VPN中→…→关闭中→关闭成功"链路连贯；
    * 运行阶段内Socket异常提示优先（保鲜窗口内且其后无成功流日志）。
    *
+   * 文案经 texts 参数注入（默认中文常量包，单测不依赖 resourceManager）；
+   * UI 层传 vpnStatusTextsFromResources() 按当前应用语言取值。
+   *
    * @param now 当前时刻ms（UI定时刷新驱动"Xs前"滚动）
    * @param socketErrorFreshMs socket异常提示的保鲜窗口（超过且已有后续成功流日志则不再提示）
    * @param connectedFreshMs CONNECTED进入后的"握手成功"过渡文案时长，之后回落收发稳态文案
+   * @param texts 状态条文案包（多语言）
    */
   buildStatusText(now: number, socketErrorFreshMs: number = 30 * 1000,
-    connectedFreshMs: number = 3 * 1000): string {
+    connectedFreshMs: number = 3 * 1000,
+    texts: VpnStatusTexts = DEFAULT_VPN_STATUS_TEXTS): string {
     switch (this.phase) {
       case VpnRunPhase.STARTING:
-        return '启动VPN中…';
+        return texts.starting;
       case VpnRunPhase.STOPPING:
-        return '关闭中…';
+        return texts.stopping;
       case VpnRunPhase.STOPPED:
-        return '关闭成功';
+        return texts.stopped;
       default:
         break;
     }
@@ -428,19 +492,30 @@ export class VpnRunStatusState {
     const hasSuccessAfterError =
       this.lastOutboundTime > this.socketErrorTime || this.lastHeartbeatTime > this.socketErrorTime;
     if (this.socketError !== '' && (now - this.socketErrorTime) < socketErrorFreshMs && !hasSuccessAfterError) {
-      return `Socket异常：${this.socketError}`;
+      return this.fill(texts.socketErrorFmt, this.socketError);
     }
     if (this.handshakeOk) {
       // 刚确认连接的短暂过渡（显式握手响应进入时phaseAt=时刻；数据隐含确认phaseAt=0不展示过渡）
       if (this.phase === VpnRunPhase.CONNECTED && this.phaseAt > 0 && (now - this.phaseAt) < connectedFreshMs) {
-        return '握手成功，已连接';
+        return texts.handshakeOk;
       }
       // 已连接：分列收/发两个方向——keepalive只保证发方向周期活跃，
       // 收方向增长停滞=对端无回包/无下行业务，二者分开呈现才可判别
-      return `已连接 · 收${this.formatGapBefore(now, this.lastHeartbeatTime)} 发${this.formatGapBefore(now, this.lastOutboundTime)}`;
+      return this.fill(texts.connectedFmt,
+        this.formatGapBefore(now, this.lastHeartbeatTime, texts),
+        this.formatGapBefore(now, this.lastOutboundTime, texts));
     }
     // 服务已运行但握手未确认：区分"服务刚起"与"已发出握手发起包等待响应"
-    return this.lastOutboundTime > 0 ? '已发起握手，等待响应…' : '服务已启动，等待握手…';
+    return this.lastOutboundTime > 0 ? texts.handshakeSent : texts.serviceStarted;
+  }
+
+  /** 模板占位填充（%1$s/%2$s 按序替换；纯字符串操作，LocalUnit 可测） */
+  private fill(template: string, ...args: string[]): string {
+    let out = template;
+    args.forEach((v: string, i: number): void => {
+      out = out.replace(`%${i + 1}$s`, v);
+    });
+    return out;
   }
 
   /**
@@ -448,24 +523,25 @@ export class VpnRunStatusState {
    *
    * @param now 当前时刻ms
    * @param ts 目标时刻ms
+   * @param texts 状态条文案包（多语言）
    */
-  formatGapBefore(now: number, ts: number): string {
+  formatGapBefore(now: number, ts: number, texts: VpnStatusTexts = DEFAULT_VPN_STATUS_TEXTS): string {
     if (ts <= 0) {
-      return '无';
+      return texts.gapNone;
     }
     if (ts >= now) {
       // 时刻领先当前基准不算"无"：UI的nowTick每秒才刷新，刚写入的时刻会
       // 领先它最多1秒，此时应显示刚刚
-      return '刚刚';
+      return texts.gapNow;
     }
     const sec = Math.floor((now - ts) / 1000);
     if (sec < 60) {
-      return sec <= 0 ? '刚刚' : `${sec}秒前`;
+      return sec <= 0 ? texts.gapNow : texts.gapSecFmt.replace('%1$s', `${sec}`);
     }
     if (sec < 3600) {
-      return `${Math.floor(sec / 60)}分钟前`;
+      return texts.gapMinFmt.replace('%1$s', `${Math.floor(sec / 60)}`);
     }
-    return `${Math.floor(sec / 3600)}小时前`;
+    return texts.gapHourFmt.replace('%1$s', `${Math.floor(sec / 3600)}`);
   }
 }
 
@@ -899,6 +975,9 @@ export class VpnKeepAliveManager {
     }
     this.context = context;
     LLog.info(TAG, 'VPN保活管理器attach');
+
+    // 多语言取值入口：注入 resourceManager（通知/解析测试等文案按当前应用语言取值）
+    WgStrings.init(context.resourceManager);
 
     // 1. 注册长时任务系统事件监听（取消/挂起/激活），感知系统真实保活状态
     try {

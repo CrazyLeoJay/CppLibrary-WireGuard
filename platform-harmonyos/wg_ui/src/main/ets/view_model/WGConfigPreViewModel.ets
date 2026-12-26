@@ -15,6 +15,7 @@
  *
  */
 import { pasteboard } from '@kit.BasicServicesKit';
+import { AppStrings } from '../utils/AppStrings';
 import WGConfigPreViewParams from '../entity/WGConfigPreViewParams';
 import {
   LLog,
@@ -131,7 +132,7 @@ export default class WGConfigPreViewModel {
       await systemPasteboard.setData(pasteData);
       LLog.info(TAG, "将公钥复制进入系统剪贴板")
       context.getPromptAction().showToast({
-        message: "已复制",
+        message: AppStrings.s('common_copied'),
       })
     } catch (error) {
       LLog.info(TAG, `将公钥复制进入系统剪贴板 异常！！！！：${error}`)
@@ -147,7 +148,7 @@ export default class WGConfigPreViewModel {
     if (p === 'idle') {
       return undefined;
     }
-    return p === 'starting' ? '开启中' : p === 'stopping' ? '关闭中' : '切换中';
+    return p === 'starting' ? AppStrings.s('pre_starting') : p === 'stopping' ? AppStrings.s('pre_stopping') : AppStrings.s('pre_switching');
   }
 
   /**
@@ -212,7 +213,7 @@ export default class WGConfigPreViewModel {
       return;
     }
     if (peer.endpoint.type != SiteUrlType.Domain) {
-      context.getPromptAction().showToast({ message: "对端地址不是域名，无需DNS解析" });
+      context.getPromptAction().showToast({ message: AppStrings.s('vm_peer_not_domain') });
       return;
     }
     // 三行并排：本地（系统解析）、权威（直接问域名的权威服务器）、
@@ -225,7 +226,7 @@ export default class WGConfigPreViewModel {
       rows = await runDnsResolveTest(peer.endpoint.ipStrOrDomain, mode, scope, dnsServers);
     } catch (e) {
       const err = e instanceof Error ? e : new Error(String(e));
-      rows = [{ label: '解析测试', server: '', result: formatDnsError(err), failed: true, note: '' } as DnsTestRow];
+      rows = [{ label: AppStrings.s('common_dns_test'), server: '', result: formatDnsError(err), failed: true, note: '' } as DnsTestRow];
     }
     // @Trace 数组需整体重建才触发 UI 刷新
     const newResult: DnsTestRow[][] = this.peerDnsTestRows.slice();

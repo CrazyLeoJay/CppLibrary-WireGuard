@@ -16,6 +16,7 @@
 import { LLog, WGConf, WireGuard } from 'wg_tunnel';
 import { DiyTextInput } from './component/DiyTextInput';
 import { dialogMaterial, supportsImmersiveMaterial } from '../ui/WGImmersiveMaterial';
+import { AppStrings } from '../utils/AppStrings';
 
 const TAG = "QRCodeDialog"
 
@@ -57,40 +58,40 @@ export struct QRCodeNewWGConfDialog {
 
   build() {
     Column({ space: '16vp' }) {
-      Text("通过二维码添加配置")
+      Text($r('app.string.dlg_qrcode_title'))
 
       DiyTextInput({
-        tag: "隧道名称",
+        tag: AppStrings.s('dlg_tunnel_name'),
         inputId: "qrcode_new_config_name",
         inputValue: this.inputName!!,
       })
       if (this.isSameNameConfig) {
-        Text("该名称配置已经存在。\n但不影响创建，建议修改。")
+        Text($r('app.string.dlg_name_exists'))
           .fontSize('14fp')
           .width('100%')
       }
 
       Row({ space: '16vp' }) {
-        Button("取消")
+        Button($r('app.string.common_cancel'))
           .layoutWeight(1)
           .onClick(() => {
             if (this.getDialogController()) {
               this.getDialogController()?.close();
             }
           })
-        Button("确认")
+        Button($r('app.string.common_confirm'))
           .layoutWeight(1)
           .onClick(() => {
             if (!this.wgConf) {
               this.getUIContext().getPromptAction().showToast({
-                message: "配置没有读取到！！"
+                message: AppStrings.s('dlg_conf_not_read')
               })
               return
             }
             if (this.inputName.length <= 0) {
               LLog.warn(TAG, "名称太短")
               this.getUIContext().getPromptAction().showToast({
-                message: "名称太短!!"
+                message: AppStrings.s('dlg_name_too_short')
               })
               return;
             }

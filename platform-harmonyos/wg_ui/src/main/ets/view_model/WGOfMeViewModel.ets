@@ -32,6 +32,7 @@ import fs from '@ohos.file.fs';
 import { zlib } from '@kit.BasicServicesKit';
 import { fileUri, picker } from '@kit.CoreFileKit';
 import { ReviewGuide } from '../model/ReviewGuideManager';
+import { AppStrings } from '../utils/AppStrings';
 import {
   dispatchFeaturesEnabledChanged,
   isCustomFeaturesEnabled,
@@ -212,7 +213,7 @@ export default class WGSettingViewModel {
       await systemPasteboard.setData(pasteData);
       LLog.info(TAG, "将邮箱复制进入系统剪贴板")
       context.getPromptAction().showToast({
-        message: "已复制邮箱地址",
+        message: AppStrings.s('setting_email_copied'),
       })
     } catch (error) {
       LLog.info(TAG, `将邮箱复制进入系统剪贴板 异常！！！！：${error}`)
@@ -238,16 +239,16 @@ export default class WGSettingViewModel {
     const toast = (m: string): void => {
       context.getPromptAction().showToast({ message: m });
     };
-    toast('正在检测网络…');
+    toast(AppStrings.s('setting_net_checking_toast'));
     const result = await vpnKeepAliveManager.repairNetworkResidue();
     if (result === 'clean') {
-      toast('未检测到网络残留，网络正常');
+      toast(AppStrings.s('setting_net_clean'));
     } else if (result === 'repaired') {
-      toast('网络已恢复');
+      toast(AppStrings.s('setting_net_repaired'));
     } else if (result === 'vpn-on') {
-      toast('VPN运行中，网络经隧道转发属正常');
+      toast(AppStrings.s('setting_net_vpn_on_ok'));
     } else {
-      toast('无法自动修复，请开关一次WiFi或飞行模式');
+      toast(AppStrings.s('setting_net_repair_manual'));
     }
   }
 
@@ -337,7 +338,7 @@ export default class WGSettingViewModel {
       }
       LLog.info(TAG, `保存到本地成功，地址=${writePath}`)
       context.getPromptAction().showToast({
-        message: "保存成功到下载目录中"
+        message: AppStrings.s('setting_export_saved')
       })
     } finally {
       if (await fs.access(dir)) {

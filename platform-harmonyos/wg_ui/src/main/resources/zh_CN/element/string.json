@@ -1,0 +1,780 @@
+{
+  "string": [
+    {
+      "name": "page_show",
+      "value": "page from package"
+    },
+    {
+      "name": "app_name",
+      "value": "WireGuard V+"
+    },
+    {
+      "name": "sub_title",
+      "value": "基于WireGuard协议开发的VPN服务"
+    },
+    {
+      "name": "review_instructions",
+      "value": "申明：本项目作者是根据WireGuard白皮书协议通过C++重新编码构建。不是官方开发。截至开发完成，官方并未支持鸿蒙系统。"
+    },
+    {
+      "name": "review_instructions_hide",
+      "value": "\n恭喜无聊的你发现了作者的一些吐槽：\n\n你也是真有够无聊的~~\n\n不得不说个人开发者想上架应用市场是真的难。\n\nicon审核了好几轮，别的开源项目跟人官网的icon相似80%都能上，作者提交了好几轮，后面已经是抛弃了WireGuard的所有元素了，每次审核都是“你的icon和名称跟Wireguard应用高度相似！（你用ai或者SD生成一个中国龙的图标，大概率都是一个S形状）”。\n\n一开始确实是在原图标上改了改，我看其他开源项目也是这么搞的，但由于设计能力有限，确实相似，那我觉得官方审核也没问题。\n\n从此开始，诡异的事情开始了：\n\n由于作者不擅长设计，所以使用AI生成，一开始，使用中国龙形象，然后自动生成了一个S形状，可以说很随意了，虽然使用了跟原原图标一样的红色背景，但那么大的龙头居然也被判定与原图标高度相似。突然就给我整不会了，行吧，意思是我不能用S或者8的形状，还是说我连中国龙形象也不行？\n修改了几次审核后，来到了最终稿，仅保留了WG的字样,就是当前的icon（后面经过客服沟通终于过了），一开始是也是被指高度相似（应该是指99.99%的意思吧）。。设置说是就说在原来基础上反转了90°，真的但凡将这两个图标放在一起多看眼，就知道不是一个东西。。。\n\n我也是从这一刻开始真的的气笑了。。。。根本不看，只靠意念是吧。虽然后面经过多轮沟通，终于是过了，但真的就是。。。华为牛逼！！\n\n然后是起名。\n作者一开始参考其他开源项目起名WireGuard C+，想表示使用c++重新编写的vpn协议，但由于华为审核不允许应用名称中出现WireGuard字样，因为相似可能导致用户产生混淆、误认或不适宜的联想。所以改为简写WG-VPN。真的是累了，不去申辩了，能过过吧。。。\n但不知道为啥别的开源项目能过.\n\n作者也是第一次做开源上应用市场，本项目也不涉及盈利，并且使用的开源库都根据开源协议做了公示，如果有违规欢迎指出.\n\n前前后后用了一个多月时间，真熬人啊。"
+    },
+    {
+      "name": "seek_router_value_desc",
+      "value": "默认0.0.0.0/0,表示拦截所有请求。\n支持IPv4/IPv6段（例如:10.0.0.1/24,fd00::/8）\nIPv6段需同时配置IPv6局域网地址\n注意使用英文逗号"
+    },
+    {
+      "name": "ipv6_route_unmatched_warning",
+      "value": "路由段含IPv6，但局域网IP未配置IPv6地址：连接时将跳过IPv6段（IPv6流量不走VPN）"
+    },
+    {
+      "name": "share_ability_label",
+      "value": "WireGuard 分享"
+    },
+    {
+      "name": "share_ability_desc",
+      "value": "接收其他应用分享的应用包名，添加到配置的应用过滤列表"
+    },
+    {
+      "name": "perm_reason_get_bundle_info",
+      "value": "用于获取分享来源应用的图标信息，无此权限时仍可正常使用包名过滤功能"
+    },
+    {
+      "name": "perm_reason_read_pasteboard",
+      "value": "用于从剪贴板读取应用市场链接并自动解析应用包名，无此权限时仍可手动输入包名"
+    },
+    {
+      "name": "common_cancel",
+      "value": "取消"
+    },
+    {
+      "name": "common_confirm",
+      "value": "确认"
+    },
+    {
+      "name": "common_close",
+      "value": "关闭"
+    },
+    {
+      "name": "common_ok",
+      "value": "确定"
+    },
+    {
+      "name": "common_delete",
+      "value": "删除"
+    },
+    {
+      "name": "setting_title",
+      "value": "设置"
+    },
+    {
+      "name": "setting_contact_email",
+      "value": "联系邮箱：%1$s (点击复制邮箱地址)"
+    },
+    {
+      "name": "setting_project_desc",
+      "value": "项目是我根据WireGuard官方白皮书，使用C++14完全由自己编写，项目中用到的开源项目均已在项目中标记。可以通过在github或者通过邮箱向我提供意见以及改进建议。"
+    },
+    {
+      "name": "setting_app_version",
+      "value": "WireGuard for HarmonyOS v%1$s"
+    },
+    {
+      "name": "setting_open_source_author",
+      "value": "开源项目\nAuthor: GitHub/CrazyLeojay"
+    },
+    {
+      "name": "setting_export_conf",
+      "value": "导出隧道配置"
+    },
+    {
+      "name": "setting_export_conf_desc",
+      "value": "导出配置为zip文件在下载目录中"
+    },
+    {
+      "name": "setting_repair_network",
+      "value": "修复网络"
+    },
+    {
+      "name": "setting_net_checking",
+      "value": "正在检测网络状态…"
+    },
+    {
+      "name": "setting_net_not_checked",
+      "value": "尚未检测网络状态"
+    },
+    {
+      "name": "setting_net_no_network",
+      "value": "当前无可用网络，建议检查网络连接"
+    },
+    {
+      "name": "setting_net_residue",
+      "value": "当前网络=%1$s，VPN网络残留，建议修复"
+    },
+    {
+      "name": "setting_net_mounted",
+      "value": "当前网络=%1$s，VPN网络挂载中，网络正常"
+    },
+    {
+      "name": "setting_net_normal",
+      "value": "当前网络=%1$s，VPN网络未挂载，无残留，网络正常"
+    },
+    {
+      "name": "setting_net_probe_title",
+      "value": "连通性探针"
+    },
+    {
+      "name": "setting_net_probe_enable",
+      "value": "启用探针服务"
+    },
+    {
+      "name": "setting_net_probe_desc",
+      "value": "在本机开启 HTTP 与 UDP 测试端口，供对端经隧道访问（应用被系统冻结时不响应）"
+    },
+    {
+      "name": "setting_net_probe_off",
+      "value": "已关闭"
+    },
+    {
+      "name": "setting_net_probe_running",
+      "value": "运行中：TCP %1$s / UDP %2$s"
+    },
+    {
+      "name": "setting_net_probe_starting",
+      "value": "正在启动…"
+    },
+    {
+      "name": "setting_net_probe_failed",
+      "value": "启动失败：%1$s"
+    },
+    {
+      "name": "setting_app_filter",
+      "value": "应用过滤"
+    },
+    {
+      "name": "setting_default_filter_mode",
+      "value": "默认过滤模式"
+    },
+    {
+      "name": "setting_filter_black",
+      "value": "黑名单"
+    },
+    {
+      "name": "setting_filter_white",
+      "value": "白名单"
+    },
+    {
+      "name": "setting_filter_black_desc",
+      "value": "黑名单模式：列表中的应用不经过VPN通道，其余应用正常走VPN"
+    },
+    {
+      "name": "setting_filter_white_desc",
+      "value": "白名单模式：仅列表中的应用经过VPN通道，其余应用不走VPN"
+    },
+    {
+      "name": "setting_debug_title",
+      "value": "调试设置"
+    },
+    {
+      "name": "setting_debug_paid",
+      "value": "启用付费功能"
+    },
+    {
+      "name": "setting_debug_paid_desc",
+      "value": "关闭后模拟免费版：定制区块隐藏、悬浮球等功能即时停用"
+    },
+    {
+      "name": "setting_debug_dev_mode",
+      "value": "开发者模式"
+    },
+    {
+      "name": "setting_debug_dev_mode_desc",
+      "value": "开启后在分享页面显示调试信息"
+    },
+    {
+      "name": "setting_debug_share_test",
+      "value": "分享界面测试"
+    },
+    {
+      "name": "setting_debug_share_test_desc",
+      "value": "以应用市场链接假数据半模态预览分享界面，调整UI用"
+    },
+    {
+      "name": "setting_about",
+      "value": "关于"
+    },
+    {
+      "name": "setting_wg_home",
+      "value": "WG-VPN 主页"
+    },
+    {
+      "name": "setting_go_review",
+      "value": "去应用市场评价"
+    },
+    {
+      "name": "setting_user_guide",
+      "value": "使用说明"
+    },
+    {
+      "name": "setting_wg_website",
+      "value": "WireGuard 官网"
+    },
+    {
+      "name": "setting_wg_paper",
+      "value": "WireGuard 白皮书"
+    },
+    {
+      "name": "setting_open_source_notice",
+      "value": "开源库声明"
+    },
+    {
+      "name": "setting_about_author",
+      "value": "关于作者"
+    },
+    {
+      "name": "setting_contact_me",
+      "value": "联系我"
+    },
+    {
+      "name": "setting_wechat_hint",
+      "value": "微信扫码联系"
+    },
+    {
+      "name": "setting_email_copied",
+      "value": "已复制邮箱地址"
+    },
+    {
+      "name": "setting_net_checking_toast",
+      "value": "正在检测网络…"
+    },
+    {
+      "name": "setting_net_clean",
+      "value": "未检测到网络残留，网络正常"
+    },
+    {
+      "name": "setting_net_repaired",
+      "value": "网络已恢复"
+    },
+    {
+      "name": "setting_net_vpn_on_ok",
+      "value": "VPN运行中，网络经隧道转发属正常"
+    },
+    {
+      "name": "setting_net_repair_manual",
+      "value": "无法自动修复，请开关一次WiFi或飞行模式"
+    },
+    {
+      "name": "setting_export_saved",
+      "value": "保存成功到下载目录中"
+    },
+    {
+      "name": "setting_language",
+      "value": "语言"
+    },
+    {
+      "name": "setting_lang_follow",
+      "value": "跟随系统"
+    },
+    {
+      "name": "setting_lang_applied",
+      "value": "语言已切换为 %1$s"
+    },
+    {
+      "name": "setting_lang_restart_hint",
+      "value": "部分界面将在重启应用后完全生效"
+    },
+    {
+      "name": "main_menu_refresh",
+      "value": "刷新"
+    },
+    {
+      "name": "main_menu_settings",
+      "value": "设置"
+    },
+    {
+      "name": "main_menu_sort_column",
+      "value": "排序字段"
+    },
+    {
+      "name": "main_menu_sort_dir",
+      "value": "排序方向"
+    },
+    {
+      "name": "main_menu_show_info",
+      "value": "显示信息"
+    },
+    {
+      "name": "main_loaded_n",
+      "value": "加载了 %1$s 条数据"
+    },
+    {
+      "name": "main_sorted_by",
+      "value": "已按%1$s排序"
+    },
+    {
+      "name": "main_switched_to",
+      "value": "已切换为%1$s"
+    },
+    {
+      "name": "main_sort_asc",
+      "value": "正序"
+    },
+    {
+      "name": "main_sort_desc",
+      "value": "倒序"
+    },
+    {
+      "name": "main_info_simple",
+      "value": "简略"
+    },
+    {
+      "name": "main_info_detailed",
+      "value": "详细"
+    },
+    {
+      "name": "main_add_import_file",
+      "value": "选择conf或者zip文件导入配置"
+    },
+    {
+      "name": "main_add_scan",
+      "value": "扫描二维码添加"
+    },
+    {
+      "name": "main_add_clipboard_has",
+      "value": "从剪贴板读取（已识别到配置）"
+    },
+    {
+      "name": "main_add_clipboard_empty",
+      "value": "从剪贴板读取（可复制配置添加）"
+    },
+    {
+      "name": "main_add_manual",
+      "value": "手动添加"
+    },
+    {
+      "name": "main_imported_n",
+      "value": "成功导入 %1$s 个配置。"
+    },
+    {
+      "name": "main_clipboard_no_permission",
+      "value": "未获得剪贴板读取权限，无法识别配置"
+    },
+    {
+      "name": "main_clipboard_invalid",
+      "value": "配置校验未通过：%1$s"
+    },
+    {
+      "name": "main_clipboard_unknown",
+      "value": "未知原因"
+    },
+    {
+      "name": "main_clipboard_not_found",
+      "value": "剪贴板中未识别到配置，请先复制配置内容"
+    },
+    {
+      "name": "main_empty_add",
+      "value": "快来添加一个新配置吧"
+    },
+    {
+      "name": "main_swipe_release",
+      "value": "松开删除"
+    },
+    {
+      "name": "main_swipe_delete",
+      "value": "删除"
+    },
+    {
+      "name": "share_title",
+      "value": "分享到 WireGuard"
+    },
+    {
+      "name": "share_debug_data",
+      "value": "DEBUG 分享数据"
+    },
+    {
+      "name": "share_no_bundle_title",
+      "value": "无法解析应用包名"
+    },
+    {
+      "name": "share_no_bundle_desc",
+      "value": "未能从分享内容中提取应用包名，请确认分享来源包含应用市场链接或包名信息。"
+    },
+    {
+      "name": "share_no_configs_title",
+      "value": "无可用配置"
+    },
+    {
+      "name": "share_no_configs_desc",
+      "value": "请先在 WireGuard 中创建至少一个配置"
+    },
+    {
+      "name": "share_target_single",
+      "value": "将添加到以下配置"
+    },
+    {
+      "name": "share_target_multi",
+      "value": "请选择要添加到的配置"
+    },
+    {
+      "name": "share_confirm_add",
+      "value": "确认添加"
+    },
+    {
+      "name": "share_mode_black",
+      "value": "黑名单模式"
+    },
+    {
+      "name": "share_mode_white",
+      "value": "白名单模式"
+    },
+    {
+      "name": "share_filter_off_hint",
+      "value": "未启用过滤（添加后可在配置中开启）"
+    },
+    {
+      "name": "share_filter_off",
+      "value": "未启用过滤"
+    },
+    {
+      "name": "share_add_to",
+      "value": "添加到%1$s"
+    },
+    {
+      "name": "share_filter_black_name",
+      "value": "黑名单"
+    },
+    {
+      "name": "share_filter_white_name",
+      "value": "白名单"
+    },
+    {
+      "name": "share_preview_only",
+      "value": "预览模式：仅展示界面，不执行添加"
+    },
+    {
+      "name": "share_pick_config",
+      "value": "请先选择一个配置"
+    },
+    {
+      "name": "share_no_bundle_short",
+      "value": "无法从分享内容中解析应用包名"
+    },
+    {
+      "name": "share_dup",
+      "value": "包名 \"%1$s\" 已存在于配置 \"%2$s\" 的%3$s中"
+    },
+    {
+      "name": "share_added_filter_off",
+      "value": "，过滤未启用（可在配置中开启）"
+    },
+    {
+      "name": "share_added",
+      "value": "已将 \"%1$s\" 添加到配置 \"%2$s\" 的%3$s%4$s"
+    },
+    {
+      "name": "share_add_failed",
+      "value": "添加失败，请重试"
+    },
+    {
+      "name": "dlg_qrcode_title",
+      "value": "通过二维码添加配置"
+    },
+    {
+      "name": "dlg_tunnel_name",
+      "value": "隧道名称"
+    },
+    {
+      "name": "dlg_name_exists",
+      "value": "该名称配置已经存在。\n但不影响创建，建议修改。"
+    },
+    {
+      "name": "dlg_conf_not_read",
+      "value": "配置没有读取到！！"
+    },
+    {
+      "name": "dlg_name_too_short",
+      "value": "名称太短!!"
+    },
+    {
+      "name": "common_save",
+      "value": "保存"
+    },
+    {
+      "name": "common_copied",
+      "value": "已复制"
+    },
+    {
+      "name": "common_enabled",
+      "value": "已启用"
+    },
+    {
+      "name": "common_disabled",
+      "value": "未启用"
+    },
+    {
+      "name": "common_field_name",
+      "value": "名称"
+    },
+    {
+      "name": "common_field_privkey",
+      "value": "私钥"
+    },
+    {
+      "name": "common_field_pubkey",
+      "value": "公钥"
+    },
+    {
+      "name": "common_field_lan_ip",
+      "value": "局域网IP地址"
+    },
+    {
+      "name": "common_field_listen_port",
+      "value": "监听端口"
+    },
+    {
+      "name": "common_field_dns",
+      "value": "DNS服务器"
+    },
+    {
+      "name": "common_field_preshared",
+      "value": "预共享密钥"
+    },
+    {
+      "name": "common_field_routes",
+      "value": "路由的IP地址（段）"
+    },
+    {
+      "name": "common_field_endpoint",
+      "value": "对端"
+    },
+    {
+      "name": "common_field_traffic",
+      "value": "流量"
+    },
+    {
+      "name": "common_dns_preference",
+      "value": "DNS解析偏好"
+    },
+    {
+      "name": "common_dns_test",
+      "value": "解析测试"
+    },
+    {
+      "name": "peer_local_title",
+      "value": "本地（Interface）"
+    },
+    {
+      "name": "edit_title_new",
+      "value": "创建 WireGuard 隧道"
+    },
+    {
+      "name": "edit_add_peer",
+      "value": "添加节点"
+    },
+    {
+      "name": "edit_ph_generate",
+      "value": "(生成)"
+    },
+    {
+      "name": "edit_ph_ip_cidr",
+      "value": "IP/掩码，v4与v6逗号分隔"
+    },
+    {
+      "name": "edit_ph_random",
+      "value": "(随机)"
+    },
+    {
+      "name": "edit_ph_auto",
+      "value": "(自动)"
+    },
+    {
+      "name": "edit_clipboard_get",
+      "value": "从剪贴板获取（%1$s）"
+    },
+    {
+      "name": "edit_clipboard_no_perm",
+      "value": "从剪贴板获取（无权限）"
+    },
+    {
+      "name": "edit_clipboard_no_value",
+      "value": "从剪贴板获取（无值）"
+    },
+    {
+      "name": "edit_ph_bundle_name",
+      "value": "输入应用包名"
+    },
+    {
+      "name": "edit_add_app",
+      "value": "添加应用"
+    },
+    {
+      "name": "edit_app_import_hint",
+      "value": "长按应用-> 分享->复制 （仅支持应用市场app）\n因系统限制，无法获取已安装应用列表，需手动输入应用包名\n目前还没有其他方式获取包名"
+    },
+    {
+      "name": "edit_peer_section",
+      "value": "%1$s、远程（Peer）"
+    },
+    {
+      "name": "edit_ph_optional",
+      "value": "（可选）"
+    },
+    {
+      "name": "edit_ph_optional_not_advised",
+      "value": "（可选，不建议设置）"
+    },
+    {
+      "name": "edit_dns_scope",
+      "value": "解析范围"
+    },
+    {
+      "name": "edit_ph_dns",
+      "value": "（可选，IP 或域名，逗号分隔）"
+    },
+    {
+      "name": "pre_peer_title",
+      "value": "远程(Peer)-%1$s"
+    },
+    {
+      "name": "pre_share",
+      "value": "分享"
+    },
+    {
+      "name": "pre_resolve_dns",
+      "value": "解析DNS"
+    },
+    {
+      "name": "pre_current_ip",
+      "value": "当前连接的 IP"
+    },
+    {
+      "name": "pre_keepalive",
+      "value": "连接保活时间"
+    },
+    {
+      "name": "pre_keepalive_every",
+      "value": "每隔 %1$s 秒"
+    },
+    {
+      "name": "pre_keepalive_off",
+      "value": "不发送心跳包"
+    },
+    {
+      "name": "pre_traffic_rx_tx",
+      "value": "接受：%1$s 发送：%2$s"
+    },
+    {
+      "name": "pre_no_logs",
+      "value": "还没有获取到日志数据"
+    },
+    {
+      "name": "pre_dir_rx",
+      "value": "接收"
+    },
+    {
+      "name": "pre_dir_tx",
+      "value": "发送"
+    },
+    {
+      "name": "pre_hs_init",
+      "value": "握手初始化"
+    },
+    {
+      "name": "pre_hs_resp",
+      "value": "握手响应"
+    },
+    {
+      "name": "pre_data",
+      "value": "数据"
+    },
+    {
+      "name": "pre_unknown",
+      "value": "未知数据"
+    },
+    {
+      "name": "vm_peer_not_domain",
+      "value": "对端地址不是域名，无需DNS解析"
+    },
+    {
+      "name": "pre_starting",
+      "value": "开启中"
+    },
+    {
+      "name": "pre_stopping",
+      "value": "关闭中"
+    },
+    {
+      "name": "pre_switching",
+      "value": "切换中"
+    },
+    {
+      "name": "edit_tag_keepalive",
+      "value": "连接保活间隔"
+    },
+    {
+      "name": "vpn_busy",
+      "value": "VPN%1$s，请稍候"
+    },
+    {
+      "name": "vpn_start_timeout",
+      "value": "VPN启动确认超时，请查看连接状态"
+    },
+    {
+      "name": "vpn_stop_timeout",
+      "value": "VPN关闭超时：系统DNS可能残留，建议开关一次WiFi/飞行模式"
+    },
+    {
+      "name": "vpn_start_failed",
+      "value": "VPN启动失败：%1$s"
+    },
+    {
+      "name": "vpn_start_failed_short",
+      "value": "VPN启动失败"
+    },
+    {
+      "name": "editvm_dup_app",
+      "value": "该应用已在当前列表"
+    },
+    {
+      "name": "evm_name_empty",
+      "value": "设备名称不能为空"
+    },
+    {
+      "name": "evm_privkey_bad",
+      "value": "本地私钥格式异常"
+    },
+    {
+      "name": "evm_pubkey_bad",
+      "value": "本地公钥格式异常"
+    },
+    {
+      "name": "evm_dns_bad",
+      "value": "DNS 地址 (%1$s) 不合法，必须是合法的IPv4或IPv6地址"
+    },
+    {
+      "name": "evm_need_peer",
+      "value": "至少包含一个 Peer"
+    },
+    {
+      "name": "evm_peer_pubkey_bad",
+      "value": "Peer 公钥格式异常"
+    },
+    {
+      "name": "evm_peer_endpoint_empty",
+      "value": "Peer 目标地址为空"
+    },
+    {
+      "name": "evm_peer_endpoint_bad",
+      "value": "地址格式异常，必须是合法的IP+端口或者域名+端口，value=%1$s"
+    },
+    {
+      "name": "evm_port_range",
+      "value": "端口取值范围为：0-65535"
+    },
+    {
+      "name": "evm_need_route",
+      "value": "至少得有一个路由ip段"
+    }
+  ]
+}

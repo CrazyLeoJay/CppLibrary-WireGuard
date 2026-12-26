@@ -1,0 +1,780 @@
+{
+  "string": [
+    {
+      "name": "page_show",
+      "value": "page from package"
+    },
+    {
+      "name": "app_name",
+      "value": "WireGuard V+"
+    },
+    {
+      "name": "sub_title",
+      "value": "VPN-сервис на базе протокола WireGuard"
+    },
+    {
+      "name": "review_instructions",
+      "value": "Дисклеймер: этот проект — самостоятельная реализация протокола WireGuard на C++ по официальной технической документации (whitepaper). Это не официальный клиент: на момент разработки официального поддержания HarmonyOS не было."
+    },
+    {
+      "name": "review_instructions_hide",
+      "value": "\nНу что ж, вы нашли скрытые жалобы автора:\n\nВы и правда невероятно скучаете~~\n\nВыложить приложение на магазин приложений индивидуальному разработчику очень непросто.\n\nИконка прошла несколько раундов проверки. Чужие open-source проекты проходили с иконками, похожими на официальные на 80%, а здесь каждую проверку отклоняли с формулировкой «ваша иконка и название слишком похожи на приложение WireGuard!» — даже после того, как все элементы WireGuard убрали.\n\nЕсли коротко: иконки, сгенерированные ИИ (дракон), признавались «слишком похожими», буква S — тоже; и лишь после множества раундов переписки финальная иконка — просто буквы WG — прошла проверку. Даже название пришлось сменить с «WireGuard C+»: правила запрещают слово «WireGuard» в названии приложения. Отсюда — WG-VPN.\n\nЭто первое open-source приложение автора в магазине. Проект некоммерческий; все используемые open-source библиотеки указаны с соблюдением их лицензий.\n\nУшло больше месяца. Выматывает."
+    },
+    {
+      "name": "seek_router_value_desc",
+      "value": "По умолчанию 0.0.0.0/0 — перехватывается весь трафик.\nПоддерживаются диапазоны IPv4/IPv6 (например: 10.0.0.1/24,fd00::/8)\nДля диапазона IPv6 также требуется адрес IPv6 локальной сети\nИспользуйте запятые ASCII"
+    },
+    {
+      "name": "ipv6_route_unmatched_warning",
+      "value": "Диапазон маршрута содержит IPv6, но для локальной сети не задан адрес IPv6: при подключении диапазоны IPv6 будут пропущены (трафик IPv6 не пойдёт через VPN)"
+    },
+    {
+      "name": "share_ability_label",
+      "value": "WireGuard: обмен"
+    },
+    {
+      "name": "share_ability_desc",
+      "value": "Получает имена пакетов приложений, отправленные из других приложений, и добавляет их в список фильтра приложений конфигурации"
+    },
+    {
+      "name": "perm_reason_get_bundle_info",
+      "value": "Используется для получения значка приложения-источника; фильтрация по имени пакета работает и без этого разрешения"
+    },
+    {
+      "name": "perm_reason_read_pasteboard",
+      "value": "Используется для чтения ссылок AppGallery из буфера обмена и автоматического разбора имён пакетов; без этого разрешения имя пакета можно ввести вручную"
+    },
+    {
+      "name": "common_cancel",
+      "value": "Отмена"
+    },
+    {
+      "name": "common_confirm",
+      "value": "ОК"
+    },
+    {
+      "name": "common_close",
+      "value": "Закрыть"
+    },
+    {
+      "name": "common_ok",
+      "value": "ОК"
+    },
+    {
+      "name": "common_delete",
+      "value": "Удалить"
+    },
+    {
+      "name": "setting_title",
+      "value": "Настройки"
+    },
+    {
+      "name": "setting_contact_email",
+      "value": "Почта для связи: %1$s (нажмите, чтобы скопировать)"
+    },
+    {
+      "name": "setting_project_desc",
+      "value": "Проект написан с нуля на C++14 по официальной технической документации WireGuard; все используемые open-source библиотеки указаны в репозитории. Замечания и предложения приветствуются через GitHub или почту."
+    },
+    {
+      "name": "setting_app_version",
+      "value": "WireGuard для HarmonyOS v%1$s"
+    },
+    {
+      "name": "setting_open_source_author",
+      "value": "Открытый проект\nАвтор: GitHub/CrazyLeojay"
+    },
+    {
+      "name": "setting_export_conf",
+      "value": "Экспорт конфигураций туннеля"
+    },
+    {
+      "name": "setting_export_conf_desc",
+      "value": "Экспортировать конфигурации в zip-файл в папку «Загрузки»"
+    },
+    {
+      "name": "setting_repair_network",
+      "value": "Восстановить сеть"
+    },
+    {
+      "name": "setting_net_checking",
+      "value": "Проверка состояния сети…"
+    },
+    {
+      "name": "setting_net_not_checked",
+      "value": "Состояние сети ещё не проверялось"
+    },
+    {
+      "name": "setting_net_no_network",
+      "value": "Нет доступной сети; проверьте сетевое подключение"
+    },
+    {
+      "name": "setting_net_residue",
+      "value": "Сеть: %1$s. Обнаружен остаточный VPN-интерфейс, рекомендуется восстановление"
+    },
+    {
+      "name": "setting_net_mounted",
+      "value": "Сеть: %1$s. VPN-интерфейс активен, всё в порядке"
+    },
+    {
+      "name": "setting_net_normal",
+      "value": "Сеть: %1$s. VPN не активен, остатков нет, всё в порядке"
+    },
+    {
+      "name": "setting_net_probe_title",
+      "value": "Проверка связности"
+    },
+    {
+      "name": "setting_net_probe_enable",
+      "value": "Включить службу проверки"
+    },
+    {
+      "name": "setting_net_probe_desc",
+      "value": "Открывает локальные порты HTTP и UDP, доступные узлам через туннель (не отвечает, когда система замораживает приложение)"
+    },
+    {
+      "name": "setting_net_probe_off",
+      "value": "Выключено"
+    },
+    {
+      "name": "setting_net_probe_running",
+      "value": "Работает: TCP %1$s / UDP %2$s"
+    },
+    {
+      "name": "setting_net_probe_starting",
+      "value": "Запуск…"
+    },
+    {
+      "name": "setting_net_probe_failed",
+      "value": "Не удалось запустить: %1$s"
+    },
+    {
+      "name": "setting_app_filter",
+      "value": "Фильтр приложений"
+    },
+    {
+      "name": "setting_default_filter_mode",
+      "value": "Режим фильтрации по умолчанию"
+    },
+    {
+      "name": "setting_filter_black",
+      "value": "Чёрный список"
+    },
+    {
+      "name": "setting_filter_white",
+      "value": "Белый список"
+    },
+    {
+      "name": "setting_filter_black_desc",
+      "value": "Режим чёрного списка: приложения из списка идут в обход VPN-туннеля, остальные — через VPN"
+    },
+    {
+      "name": "setting_filter_white_desc",
+      "value": "Режим белого списка: через VPN-туннель идут только приложения из списка, остальные — в обход"
+    },
+    {
+      "name": "setting_debug_title",
+      "value": "Отладка"
+    },
+    {
+      "name": "setting_debug_paid",
+      "value": "Включить платные функции"
+    },
+    {
+      "name": "setting_debug_paid_desc",
+      "value": "Выключено — имитация бесплатной версии: пользовательские разделы скрыты, плавающий шарик и т.п. отключаются сразу"
+    },
+    {
+      "name": "setting_debug_dev_mode",
+      "value": "Режим разработчика"
+    },
+    {
+      "name": "setting_debug_dev_mode_desc",
+      "value": "Включён — на странице общего доступа отображается отладочная информация"
+    },
+    {
+      "name": "setting_debug_share_test",
+      "value": "Тест страницы общего доступа"
+    },
+    {
+      "name": "setting_debug_share_test_desc",
+      "value": "Предпросмотр страницы общего доступа с тестовыми данными ссылки AppGallery, для настройки UI"
+    },
+    {
+      "name": "setting_about",
+      "value": "О программе"
+    },
+    {
+      "name": "setting_wg_home",
+      "value": "Главная WG-VPN"
+    },
+    {
+      "name": "setting_go_review",
+      "value": "Оценить в AppGallery"
+    },
+    {
+      "name": "setting_user_guide",
+      "value": "Руководство"
+    },
+    {
+      "name": "setting_wg_website",
+      "value": "Сайт WireGuard"
+    },
+    {
+      "name": "setting_wg_paper",
+      "value": "Документация WireGuard"
+    },
+    {
+      "name": "setting_open_source_notice",
+      "value": "Лицензии open-source"
+    },
+    {
+      "name": "setting_about_author",
+      "value": "Об авторе"
+    },
+    {
+      "name": "setting_contact_me",
+      "value": "Связаться со мной"
+    },
+    {
+      "name": "setting_wechat_hint",
+      "value": "Отсканируйте QR-код в WeChat"
+    },
+    {
+      "name": "setting_email_copied",
+      "value": "Адрес почты скопирован"
+    },
+    {
+      "name": "setting_net_checking_toast",
+      "value": "Проверка сети…"
+    },
+    {
+      "name": "setting_net_clean",
+      "value": "Остатков сети не обнаружено, сеть в порядке"
+    },
+    {
+      "name": "setting_net_repaired",
+      "value": "Сеть восстановлена"
+    },
+    {
+      "name": "setting_net_vpn_on_ok",
+      "value": "VPN работает: трафик через туннель — это нормально"
+    },
+    {
+      "name": "setting_net_repair_manual",
+      "value": "Не удалось восстановить автоматически; переключите Wi-Fi или авиарежим"
+    },
+    {
+      "name": "setting_export_saved",
+      "value": "Сохранено в папку «Загрузки»"
+    },
+    {
+      "name": "setting_language",
+      "value": "Язык"
+    },
+    {
+      "name": "setting_lang_follow",
+      "value": "Как в системе"
+    },
+    {
+      "name": "setting_lang_applied",
+      "value": "Язык изменён на %1$s"
+    },
+    {
+      "name": "setting_lang_restart_hint",
+      "value": "Некоторые экраны полностью обновятся после перезапуска приложения"
+    },
+    {
+      "name": "main_menu_refresh",
+      "value": "Обновить"
+    },
+    {
+      "name": "main_menu_settings",
+      "value": "Настройки"
+    },
+    {
+      "name": "main_menu_sort_column",
+      "value": "Сортировать по"
+    },
+    {
+      "name": "main_menu_sort_dir",
+      "value": "Порядок сортировки"
+    },
+    {
+      "name": "main_menu_show_info",
+      "value": "Отображение"
+    },
+    {
+      "name": "main_loaded_n",
+      "value": "Загружено записей: %1$s"
+    },
+    {
+      "name": "main_sorted_by",
+      "value": "Сортировка: %1$s"
+    },
+    {
+      "name": "main_switched_to",
+      "value": "Переключено: %1$s"
+    },
+    {
+      "name": "main_sort_asc",
+      "value": "по возрастанию"
+    },
+    {
+      "name": "main_sort_desc",
+      "value": "по убыванию"
+    },
+    {
+      "name": "main_info_simple",
+      "value": "кратко"
+    },
+    {
+      "name": "main_info_detailed",
+      "value": "подробно"
+    },
+    {
+      "name": "main_add_import_file",
+      "value": "Импорт конфигурации из conf- или zip-файла"
+    },
+    {
+      "name": "main_add_scan",
+      "value": "Сканировать QR-код"
+    },
+    {
+      "name": "main_add_clipboard_has",
+      "value": "Из буфера обмена (конфигурация найдена)"
+    },
+    {
+      "name": "main_add_clipboard_empty",
+      "value": "Из буфера обмена (скопируйте конфигурацию)"
+    },
+    {
+      "name": "main_add_manual",
+      "value": "Добавить вручную"
+    },
+    {
+      "name": "main_imported_n",
+      "value": "Импортировано конфигураций: %1$s."
+    },
+    {
+      "name": "main_clipboard_no_permission",
+      "value": "Нет доступа к буферу обмена, конфигурацию не распознать"
+    },
+    {
+      "name": "main_clipboard_invalid",
+      "value": "Конфигурация не прошла проверку: %1$s"
+    },
+    {
+      "name": "main_clipboard_unknown",
+      "value": "неизвестная причина"
+    },
+    {
+      "name": "main_clipboard_not_found",
+      "value": "В буфере обмена нет конфигурации; сначала скопируйте её текст"
+    },
+    {
+      "name": "main_empty_add",
+      "value": "Добавьте новую конфигурацию"
+    },
+    {
+      "name": "main_swipe_release",
+      "value": "Отпустите для удаления"
+    },
+    {
+      "name": "main_swipe_delete",
+      "value": "Удалить"
+    },
+    {
+      "name": "share_title",
+      "value": "Поделиться в WireGuard"
+    },
+    {
+      "name": "share_debug_data",
+      "value": "DEBUG: данные общего доступа"
+    },
+    {
+      "name": "share_no_bundle_title",
+      "value": "Не удалось определить имя пакета"
+    },
+    {
+      "name": "share_no_bundle_desc",
+      "value": "Не удалось извлечь имя пакета из содержимого. Убедитесь, что источник содержит ссылку AppGallery или имя пакета."
+    },
+    {
+      "name": "share_no_configs_title",
+      "value": "Нет доступных конфигураций"
+    },
+    {
+      "name": "share_no_configs_desc",
+      "value": "Сначала создайте хотя бы одну конфигурацию"
+    },
+    {
+      "name": "share_target_single",
+      "value": "Будет добавлено в эту конфигурацию"
+    },
+    {
+      "name": "share_target_multi",
+      "value": "Выберите конфигурацию для добавления"
+    },
+    {
+      "name": "share_confirm_add",
+      "value": "Добавить"
+    },
+    {
+      "name": "share_mode_black",
+      "value": "Чёрный список"
+    },
+    {
+      "name": "share_mode_white",
+      "value": "Белый список"
+    },
+    {
+      "name": "share_filter_off_hint",
+      "value": "Фильтр выключен (можно включить в конфигурации)"
+    },
+    {
+      "name": "share_filter_off",
+      "value": "Фильтр выключен"
+    },
+    {
+      "name": "share_add_to",
+      "value": "Добавить: %1$s"
+    },
+    {
+      "name": "share_filter_black_name",
+      "value": "чёрный список"
+    },
+    {
+      "name": "share_filter_white_name",
+      "value": "белый список"
+    },
+    {
+      "name": "share_preview_only",
+      "value": "Режим предпросмотра: только интерфейс, добавления нет"
+    },
+    {
+      "name": "share_pick_config",
+      "value": "Сначала выберите конфигурацию"
+    },
+    {
+      "name": "share_no_bundle_short",
+      "value": "Не удалось определить имя пакета из содержимого"
+    },
+    {
+      "name": "share_dup",
+      "value": "Пакет \"%1$s\" уже есть в конфигурации \"%2$s\" — %3$s"
+    },
+    {
+      "name": "share_added_filter_off",
+      "value": ", фильтр выключен (можно включить в конфигурации)"
+    },
+    {
+      "name": "share_added",
+      "value": "«%1$s» добавлено в конфигурацию «%2$s» — %3$s%4$s"
+    },
+    {
+      "name": "share_add_failed",
+      "value": "Не удалось добавить; попробуйте ещё раз"
+    },
+    {
+      "name": "dlg_qrcode_title",
+      "value": "Добавление конфигурации через QR-код"
+    },
+    {
+      "name": "dlg_tunnel_name",
+      "value": "Имя туннеля"
+    },
+    {
+      "name": "dlg_name_exists",
+      "value": "Конфигурация с таким именем уже существует.\nСоздать можно, но лучше изменить имя."
+    },
+    {
+      "name": "dlg_conf_not_read",
+      "value": "Не удалось прочитать конфигурацию!!"
+    },
+    {
+      "name": "dlg_name_too_short",
+      "value": "Слишком короткое имя!!"
+    },
+    {
+      "name": "common_save",
+      "value": "Сохранить"
+    },
+    {
+      "name": "common_copied",
+      "value": "Скопировано"
+    },
+    {
+      "name": "common_enabled",
+      "value": "Включено"
+    },
+    {
+      "name": "common_disabled",
+      "value": "Выключено"
+    },
+    {
+      "name": "common_field_name",
+      "value": "Название"
+    },
+    {
+      "name": "common_field_privkey",
+      "value": "Приватный ключ"
+    },
+    {
+      "name": "common_field_pubkey",
+      "value": "Публичный ключ"
+    },
+    {
+      "name": "common_field_lan_ip",
+      "value": "Адрес локальной сети"
+    },
+    {
+      "name": "common_field_listen_port",
+      "value": "Порт прослушивания"
+    },
+    {
+      "name": "common_field_dns",
+      "value": "DNS-серверы"
+    },
+    {
+      "name": "common_field_preshared",
+      "value": "Общий ключ (PSK)"
+    },
+    {
+      "name": "common_field_routes",
+      "value": "Маршруты (Allowed IPs)"
+    },
+    {
+      "name": "common_field_endpoint",
+      "value": "Адрес узла"
+    },
+    {
+      "name": "common_field_traffic",
+      "value": "Трафик"
+    },
+    {
+      "name": "common_dns_preference",
+      "value": "Приоритет DNS"
+    },
+    {
+      "name": "common_dns_test",
+      "value": "Тест резолва"
+    },
+    {
+      "name": "peer_local_title",
+      "value": "Локально (Interface)"
+    },
+    {
+      "name": "edit_title_new",
+      "value": "Создать туннель WireGuard"
+    },
+    {
+      "name": "edit_add_peer",
+      "value": "Добавить узел"
+    },
+    {
+      "name": "edit_ph_generate",
+      "value": "(сгенерировать)"
+    },
+    {
+      "name": "edit_ph_ip_cidr",
+      "value": "IP/маска, v4 и v6, через запятую"
+    },
+    {
+      "name": "edit_ph_random",
+      "value": "(случайный)"
+    },
+    {
+      "name": "edit_ph_auto",
+      "value": "(авто)"
+    },
+    {
+      "name": "edit_clipboard_get",
+      "value": "Из буфера (%1$s)"
+    },
+    {
+      "name": "edit_clipboard_no_perm",
+      "value": "Из буфера (нет доступа)"
+    },
+    {
+      "name": "edit_clipboard_no_value",
+      "value": "Из буфера (пусто)"
+    },
+    {
+      "name": "edit_ph_bundle_name",
+      "value": "Введите имя пакета"
+    },
+    {
+      "name": "edit_add_app",
+      "value": "Добавить приложение"
+    },
+    {
+      "name": "edit_app_import_hint",
+      "value": "Долгое нажатие на приложение > Поделиться > Копировать (только приложения AppGallery).\nИз-за ограничений системы список установленных приложений недоступен; введите имя пакета вручную.\nДругого способа получить имя пакета пока нет."
+    },
+    {
+      "name": "edit_peer_section",
+      "value": "%1$s. Удалённый (Peer)"
+    },
+    {
+      "name": "edit_ph_optional",
+      "value": "(необязательно)"
+    },
+    {
+      "name": "edit_ph_optional_not_advised",
+      "value": "(необязательно, не рекомендуется)"
+    },
+    {
+      "name": "edit_dns_scope",
+      "value": "Область резолва"
+    },
+    {
+      "name": "edit_ph_dns",
+      "value": "(необязательно, IP или домен, через запятую)"
+    },
+    {
+      "name": "pre_peer_title",
+      "value": "Удалённый (Peer) %1$s"
+    },
+    {
+      "name": "pre_share",
+      "value": "Поделиться"
+    },
+    {
+      "name": "pre_resolve_dns",
+      "value": "Резолвить DNS"
+    },
+    {
+      "name": "pre_current_ip",
+      "value": "Текущий IP подключения"
+    },
+    {
+      "name": "pre_keepalive",
+      "value": "Интервал keepalive"
+    },
+    {
+      "name": "pre_keepalive_every",
+      "value": "Каждые %1$s с"
+    },
+    {
+      "name": "pre_keepalive_off",
+      "value": "Keepalive не отправляется"
+    },
+    {
+      "name": "pre_traffic_rx_tx",
+      "value": "Приём: %1$s Отправка: %2$s"
+    },
+    {
+      "name": "pre_no_logs",
+      "value": "Журнал пока пуст"
+    },
+    {
+      "name": "pre_dir_rx",
+      "value": "Приём"
+    },
+    {
+      "name": "pre_dir_tx",
+      "value": "Отправка"
+    },
+    {
+      "name": "pre_hs_init",
+      "value": "Инициализация handshake"
+    },
+    {
+      "name": "pre_hs_resp",
+      "value": "Ответ handshake"
+    },
+    {
+      "name": "pre_data",
+      "value": "Данные"
+    },
+    {
+      "name": "pre_unknown",
+      "value": "Неизвестные данные"
+    },
+    {
+      "name": "vm_peer_not_domain",
+      "value": "Адрес узла — не домен, резолвить не нужно"
+    },
+    {
+      "name": "pre_starting",
+      "value": "Включение"
+    },
+    {
+      "name": "pre_stopping",
+      "value": "Выключение"
+    },
+    {
+      "name": "pre_switching",
+      "value": "Переключение"
+    },
+    {
+      "name": "edit_tag_keepalive",
+      "value": "Интервал keepalive"
+    },
+    {
+      "name": "vpn_busy",
+      "value": "VPN %1$s, подождите"
+    },
+    {
+      "name": "vpn_start_timeout",
+      "value": "Подтверждение запуска VPN не получено; проверьте состояние подключения"
+    },
+    {
+      "name": "vpn_stop_timeout",
+      "value": "Таймаут остановки VPN: DNS системы мог сохраниться; переключите Wi-Fi или авиарежим"
+    },
+    {
+      "name": "vpn_start_failed",
+      "value": "Не удалось запустить VPN: %1$s"
+    },
+    {
+      "name": "vpn_start_failed_short",
+      "value": "Не удалось запустить VPN"
+    },
+    {
+      "name": "editvm_dup_app",
+      "value": "Это приложение уже в списке"
+    },
+    {
+      "name": "evm_name_empty",
+      "value": "Имя устройства не может быть пустым"
+    },
+    {
+      "name": "evm_privkey_bad",
+      "value": "Неверный формат локального приватного ключа"
+    },
+    {
+      "name": "evm_pubkey_bad",
+      "value": "Неверный формат локального публичного ключа"
+    },
+    {
+      "name": "evm_dns_bad",
+      "value": "Недопустимый DNS-адрес (%1$s): требуется корректный IPv4 или IPv6"
+    },
+    {
+      "name": "evm_need_peer",
+      "value": "Требуется хотя бы один узел (peer)"
+    },
+    {
+      "name": "evm_peer_pubkey_bad",
+      "value": "Неверный формат публичного ключа узла"
+    },
+    {
+      "name": "evm_peer_endpoint_empty",
+      "value": "Адрес узла не задан"
+    },
+    {
+      "name": "evm_peer_endpoint_bad",
+      "value": "Неверный адрес: ожидается IP:порт или домен:порт, значение=%1$s"
+    },
+    {
+      "name": "evm_port_range",
+      "value": "Порт должен быть в диапазоне 0-65535"
+    },
+    {
+      "name": "evm_need_route",
+      "value": "Требуется хотя бы один маршрут (allowed IP)"
+    }
+  ]
+}

@@ -1,0 +1,780 @@
+{
+  "string": [
+    {
+      "name": "page_show",
+      "value": "page from package"
+    },
+    {
+      "name": "app_name",
+      "value": "WireGuard V+"
+    },
+    {
+      "name": "sub_title",
+      "value": "VPN service built on the WireGuard protocol"
+    },
+    {
+      "name": "review_instructions",
+      "value": "Disclaimer: this project is an independent C++ implementation of the WireGuard protocol as described in its official whitepaper. It is not an official client; the official project did not support HarmonyOS at the time this app was built."
+    },
+    {
+      "name": "review_instructions_hide",
+      "value": "\nWell, you found the author's hidden rant:\n\nYou really must be bored~~\n\nGetting a personal-developer app onto the app store is genuinely hard.\n\nThe app icon went through several review rounds. Other open-source projects got approved with icons 80% similar to official ones, while this author's submissions were rejected repeatedly — even after dropping every WireGuard visual element, each review came back with \"your icon and name are highly similar to the WireGuard app!\"\n\nLong story short: AI-generated dragon icons were judged \"highly similar\", an S-shaped glyph was rejected, and after many rounds of back-and-forth with support, the final icon — just the letters WG — finally passed. Even the app name had to change from \"WireGuard C+\" because the review rules forbid the word \"WireGuard\" in app names. Hence: WG-VPN.\n\nThis is the author's first open-source app on an app store. The project is non-commercial and all bundled open-source libraries are credited per their licenses.\n\nIt took over a month, end to end. Exhausting."
+    },
+    {
+      "name": "seek_router_value_desc",
+      "value": "Defaults to 0.0.0.0/0, meaning all traffic is captured.\nSupports IPv4/IPv6 ranges (e.g. 10.0.0.1/24,fd00::/8)\nIPv6 ranges also require an IPv6 LAN address\nUse ASCII commas"
+    },
+    {
+      "name": "ipv6_route_unmatched_warning",
+      "value": "Route range contains IPv6 but no IPv6 LAN address is configured: IPv6 ranges will be skipped on connect (IPv6 traffic will not go through the VPN)"
+    },
+    {
+      "name": "share_ability_label",
+      "value": "WireGuard Share"
+    },
+    {
+      "name": "share_ability_desc",
+      "value": "Receive app package names shared from other apps and add them to a config's app filter list"
+    },
+    {
+      "name": "perm_reason_get_bundle_info",
+      "value": "Used to get the icon of the app you shared from; package-name filtering still works without this permission"
+    },
+    {
+      "name": "perm_reason_read_pasteboard",
+      "value": "Used to read AppGallery links from the clipboard and parse package names automatically; you can still enter package names manually without this permission"
+    },
+    {
+      "name": "common_cancel",
+      "value": "Cancel"
+    },
+    {
+      "name": "common_confirm",
+      "value": "OK"
+    },
+    {
+      "name": "common_close",
+      "value": "Close"
+    },
+    {
+      "name": "common_ok",
+      "value": "OK"
+    },
+    {
+      "name": "common_delete",
+      "value": "Delete"
+    },
+    {
+      "name": "setting_title",
+      "value": "Settings"
+    },
+    {
+      "name": "setting_contact_email",
+      "value": "Contact email: %1$s (tap to copy)"
+    },
+    {
+      "name": "setting_project_desc",
+      "value": "This project is a from-scratch C++14 implementation based on the official WireGuard whitepaper; every open-source library used is credited in the repository. Feedback and suggestions are welcome via GitHub or email."
+    },
+    {
+      "name": "setting_app_version",
+      "value": "WireGuard for HarmonyOS v%1$s"
+    },
+    {
+      "name": "setting_open_source_author",
+      "value": "Open-source project\nAuthor: GitHub/CrazyLeojay"
+    },
+    {
+      "name": "setting_export_conf",
+      "value": "Export tunnel configs"
+    },
+    {
+      "name": "setting_export_conf_desc",
+      "value": "Export configs as a zip file into the Downloads folder"
+    },
+    {
+      "name": "setting_repair_network",
+      "value": "Repair network"
+    },
+    {
+      "name": "setting_net_checking",
+      "value": "Checking network status…"
+    },
+    {
+      "name": "setting_net_not_checked",
+      "value": "Network status not checked yet"
+    },
+    {
+      "name": "setting_net_no_network",
+      "value": "No available network; check your network connection"
+    },
+    {
+      "name": "setting_net_residue",
+      "value": "Network: %1$s. VPN network residue detected, repair recommended"
+    },
+    {
+      "name": "setting_net_mounted",
+      "value": "Network: %1$s. VPN network mounted, everything is fine"
+    },
+    {
+      "name": "setting_net_normal",
+      "value": "Network: %1$s. VPN not mounted, no residue, everything is fine"
+    },
+    {
+      "name": "setting_net_probe_title",
+      "value": "Connectivity probe"
+    },
+    {
+      "name": "setting_net_probe_enable",
+      "value": "Enable probe service"
+    },
+    {
+      "name": "setting_net_probe_desc",
+      "value": "Opens local HTTP and UDP test ports for peers to reach through the tunnel (unresponsive while the system freezes the app)"
+    },
+    {
+      "name": "setting_net_probe_off",
+      "value": "Off"
+    },
+    {
+      "name": "setting_net_probe_running",
+      "value": "Running: TCP %1$s / UDP %2$s"
+    },
+    {
+      "name": "setting_net_probe_starting",
+      "value": "Starting…"
+    },
+    {
+      "name": "setting_net_probe_failed",
+      "value": "Failed to start: %1$s"
+    },
+    {
+      "name": "setting_app_filter",
+      "value": "App filter"
+    },
+    {
+      "name": "setting_default_filter_mode",
+      "value": "Default filter mode"
+    },
+    {
+      "name": "setting_filter_black",
+      "value": "Blacklist"
+    },
+    {
+      "name": "setting_filter_white",
+      "value": "Whitelist"
+    },
+    {
+      "name": "setting_filter_black_desc",
+      "value": "Blacklist mode: apps in the list bypass the VPN tunnel; all other apps go through the VPN"
+    },
+    {
+      "name": "setting_filter_white_desc",
+      "value": "Whitelist mode: only apps in the list go through the VPN tunnel; all other apps bypass it"
+    },
+    {
+      "name": "setting_debug_title",
+      "value": "Debug settings"
+    },
+    {
+      "name": "setting_debug_paid",
+      "value": "Enable paid features"
+    },
+    {
+      "name": "setting_debug_paid_desc",
+      "value": "When off, simulates the free edition: custom sections hidden, floating ball etc. disabled immediately"
+    },
+    {
+      "name": "setting_debug_dev_mode",
+      "value": "Developer mode"
+    },
+    {
+      "name": "setting_debug_dev_mode_desc",
+      "value": "When on, shows debug info on the share page"
+    },
+    {
+      "name": "setting_debug_share_test",
+      "value": "Share page test"
+    },
+    {
+      "name": "setting_debug_share_test_desc",
+      "value": "Previews the share page as a bottom sheet with fake AppGallery link data, for UI tuning"
+    },
+    {
+      "name": "setting_about",
+      "value": "About"
+    },
+    {
+      "name": "setting_wg_home",
+      "value": "WG-VPN home page"
+    },
+    {
+      "name": "setting_go_review",
+      "value": "Rate on AppGallery"
+    },
+    {
+      "name": "setting_user_guide",
+      "value": "User guide"
+    },
+    {
+      "name": "setting_wg_website",
+      "value": "WireGuard website"
+    },
+    {
+      "name": "setting_wg_paper",
+      "value": "WireGuard whitepaper"
+    },
+    {
+      "name": "setting_open_source_notice",
+      "value": "Open-source notices"
+    },
+    {
+      "name": "setting_about_author",
+      "value": "About the author"
+    },
+    {
+      "name": "setting_contact_me",
+      "value": "Contact me"
+    },
+    {
+      "name": "setting_wechat_hint",
+      "value": "Scan with WeChat to get in touch"
+    },
+    {
+      "name": "setting_email_copied",
+      "value": "Email address copied"
+    },
+    {
+      "name": "setting_net_checking_toast",
+      "value": "Checking network…"
+    },
+    {
+      "name": "setting_net_clean",
+      "value": "No network residue detected, network is fine"
+    },
+    {
+      "name": "setting_net_repaired",
+      "value": "Network restored"
+    },
+    {
+      "name": "setting_net_vpn_on_ok",
+      "value": "VPN is running; traffic going through the tunnel is expected"
+    },
+    {
+      "name": "setting_net_repair_manual",
+      "value": "Cannot repair automatically; toggle Wi-Fi or airplane mode once"
+    },
+    {
+      "name": "setting_export_saved",
+      "value": "Saved to the Downloads folder"
+    },
+    {
+      "name": "setting_language",
+      "value": "Language"
+    },
+    {
+      "name": "setting_lang_follow",
+      "value": "Follow system"
+    },
+    {
+      "name": "setting_lang_applied",
+      "value": "Language switched to %1$s"
+    },
+    {
+      "name": "setting_lang_restart_hint",
+      "value": "Some screens will fully update after restarting the app"
+    },
+    {
+      "name": "main_menu_refresh",
+      "value": "Refresh"
+    },
+    {
+      "name": "main_menu_settings",
+      "value": "Settings"
+    },
+    {
+      "name": "main_menu_sort_column",
+      "value": "Sort by"
+    },
+    {
+      "name": "main_menu_sort_dir",
+      "value": "Sort order"
+    },
+    {
+      "name": "main_menu_show_info",
+      "value": "Shown info"
+    },
+    {
+      "name": "main_loaded_n",
+      "value": "Loaded %1$s item(s)"
+    },
+    {
+      "name": "main_sorted_by",
+      "value": "Sorted by %1$s"
+    },
+    {
+      "name": "main_switched_to",
+      "value": "Switched to %1$s"
+    },
+    {
+      "name": "main_sort_asc",
+      "value": "ascending"
+    },
+    {
+      "name": "main_sort_desc",
+      "value": "descending"
+    },
+    {
+      "name": "main_info_simple",
+      "value": "simple"
+    },
+    {
+      "name": "main_info_detailed",
+      "value": "detailed"
+    },
+    {
+      "name": "main_add_import_file",
+      "value": "Import config from a conf or zip file"
+    },
+    {
+      "name": "main_add_scan",
+      "value": "Scan QR code"
+    },
+    {
+      "name": "main_add_clipboard_has",
+      "value": "Read from clipboard (config found)"
+    },
+    {
+      "name": "main_add_clipboard_empty",
+      "value": "Read from clipboard (copy a config to add)"
+    },
+    {
+      "name": "main_add_manual",
+      "value": "Add manually"
+    },
+    {
+      "name": "main_imported_n",
+      "value": "Imported %1$s config(s)."
+    },
+    {
+      "name": "main_clipboard_no_permission",
+      "value": "No clipboard permission; cannot detect a config"
+    },
+    {
+      "name": "main_clipboard_invalid",
+      "value": "Config validation failed: %1$s"
+    },
+    {
+      "name": "main_clipboard_unknown",
+      "value": "unknown reason"
+    },
+    {
+      "name": "main_clipboard_not_found",
+      "value": "No config found in the clipboard; copy the config text first"
+    },
+    {
+      "name": "main_empty_add",
+      "value": "Add a new config to get started"
+    },
+    {
+      "name": "main_swipe_release",
+      "value": "Release to delete"
+    },
+    {
+      "name": "main_swipe_delete",
+      "value": "Delete"
+    },
+    {
+      "name": "share_title",
+      "value": "Share to WireGuard"
+    },
+    {
+      "name": "share_debug_data",
+      "value": "DEBUG share data"
+    },
+    {
+      "name": "share_no_bundle_title",
+      "value": "Cannot resolve the app package name"
+    },
+    {
+      "name": "share_no_bundle_desc",
+      "value": "Could not extract a package name from the shared content. Make sure the share includes an AppGallery link or package info."
+    },
+    {
+      "name": "share_no_configs_title",
+      "value": "No configs available"
+    },
+    {
+      "name": "share_no_configs_desc",
+      "value": "Create at least one config in WireGuard first"
+    },
+    {
+      "name": "share_target_single",
+      "value": "It will be added to this config"
+    },
+    {
+      "name": "share_target_multi",
+      "value": "Choose a config to add to"
+    },
+    {
+      "name": "share_confirm_add",
+      "value": "Add"
+    },
+    {
+      "name": "share_mode_black",
+      "value": "Blacklist mode"
+    },
+    {
+      "name": "share_mode_white",
+      "value": "Whitelist mode"
+    },
+    {
+      "name": "share_filter_off_hint",
+      "value": "Filtering off (enable it in the config after adding)"
+    },
+    {
+      "name": "share_filter_off",
+      "value": "Filtering off"
+    },
+    {
+      "name": "share_add_to",
+      "value": "Add to %1$s"
+    },
+    {
+      "name": "share_filter_black_name",
+      "value": "blacklist"
+    },
+    {
+      "name": "share_filter_white_name",
+      "value": "whitelist"
+    },
+    {
+      "name": "share_preview_only",
+      "value": "Preview mode: UI only, nothing is added"
+    },
+    {
+      "name": "share_pick_config",
+      "value": "Choose a config first"
+    },
+    {
+      "name": "share_no_bundle_short",
+      "value": "Cannot resolve the package name from the share"
+    },
+    {
+      "name": "share_dup",
+      "value": "Package \"%1$s\" already exists in config \"%2$s\" (%3$s)"
+    },
+    {
+      "name": "share_added_filter_off",
+      "value": ", filtering is off (enable it in the config)"
+    },
+    {
+      "name": "share_added",
+      "value": "Added \"%1$s\" to config \"%2$s\" (%3$s)%4$s"
+    },
+    {
+      "name": "share_add_failed",
+      "value": "Adding failed; please try again"
+    },
+    {
+      "name": "dlg_qrcode_title",
+      "value": "Add config via QR code"
+    },
+    {
+      "name": "dlg_tunnel_name",
+      "value": "Tunnel name"
+    },
+    {
+      "name": "dlg_name_exists",
+      "value": "A config with this name already exists.\nYou can still create it, but renaming is recommended."
+    },
+    {
+      "name": "dlg_conf_not_read",
+      "value": "Failed to read the config!!"
+    },
+    {
+      "name": "dlg_name_too_short",
+      "value": "Name is too short!!"
+    },
+    {
+      "name": "common_save",
+      "value": "Save"
+    },
+    {
+      "name": "common_copied",
+      "value": "Copied"
+    },
+    {
+      "name": "common_enabled",
+      "value": "Enabled"
+    },
+    {
+      "name": "common_disabled",
+      "value": "Disabled"
+    },
+    {
+      "name": "common_field_name",
+      "value": "Name"
+    },
+    {
+      "name": "common_field_privkey",
+      "value": "Private key"
+    },
+    {
+      "name": "common_field_pubkey",
+      "value": "Public key"
+    },
+    {
+      "name": "common_field_lan_ip",
+      "value": "LAN address"
+    },
+    {
+      "name": "common_field_listen_port",
+      "value": "Listen port"
+    },
+    {
+      "name": "common_field_dns",
+      "value": "DNS servers"
+    },
+    {
+      "name": "common_field_preshared",
+      "value": "Preshared key"
+    },
+    {
+      "name": "common_field_routes",
+      "value": "Allowed IPs (routes)"
+    },
+    {
+      "name": "common_field_endpoint",
+      "value": "Endpoint"
+    },
+    {
+      "name": "common_field_traffic",
+      "value": "Traffic"
+    },
+    {
+      "name": "common_dns_preference",
+      "value": "DNS preference"
+    },
+    {
+      "name": "common_dns_test",
+      "value": "Resolve test"
+    },
+    {
+      "name": "peer_local_title",
+      "value": "Local (Interface)"
+    },
+    {
+      "name": "edit_title_new",
+      "value": "Create a WireGuard tunnel"
+    },
+    {
+      "name": "edit_add_peer",
+      "value": "Add peer"
+    },
+    {
+      "name": "edit_ph_generate",
+      "value": "(generate)"
+    },
+    {
+      "name": "edit_ph_ip_cidr",
+      "value": "IP/prefix, v4 and v6, comma-separated"
+    },
+    {
+      "name": "edit_ph_random",
+      "value": "(random)"
+    },
+    {
+      "name": "edit_ph_auto",
+      "value": "(auto)"
+    },
+    {
+      "name": "edit_clipboard_get",
+      "value": "From clipboard (%1$s)"
+    },
+    {
+      "name": "edit_clipboard_no_perm",
+      "value": "From clipboard (no permission)"
+    },
+    {
+      "name": "edit_clipboard_no_value",
+      "value": "From clipboard (empty)"
+    },
+    {
+      "name": "edit_ph_bundle_name",
+      "value": "Enter a bundle name"
+    },
+    {
+      "name": "edit_add_app",
+      "value": "Add app"
+    },
+    {
+      "name": "edit_app_import_hint",
+      "value": "Long-press the app > Share > Copy (AppGallery apps only).\nDue to system limits the installed-app list is unavailable; enter the bundle name manually.\nThere is no other way to get the package name yet."
+    },
+    {
+      "name": "edit_peer_section",
+      "value": "%1$s. Remote (Peer)"
+    },
+    {
+      "name": "edit_ph_optional",
+      "value": "(optional)"
+    },
+    {
+      "name": "edit_ph_optional_not_advised",
+      "value": "(optional, not recommended)"
+    },
+    {
+      "name": "edit_dns_scope",
+      "value": "Resolve scope"
+    },
+    {
+      "name": "edit_ph_dns",
+      "value": "(optional, IP or domain, comma-separated)"
+    },
+    {
+      "name": "pre_peer_title",
+      "value": "Remote (Peer) %1$s"
+    },
+    {
+      "name": "pre_share",
+      "value": "Share"
+    },
+    {
+      "name": "pre_resolve_dns",
+      "value": "Resolve DNS"
+    },
+    {
+      "name": "pre_current_ip",
+      "value": "Current connection IP"
+    },
+    {
+      "name": "pre_keepalive",
+      "value": "Keepalive interval"
+    },
+    {
+      "name": "pre_keepalive_every",
+      "value": "Every %1$s s"
+    },
+    {
+      "name": "pre_keepalive_off",
+      "value": "No keepalive sent"
+    },
+    {
+      "name": "pre_traffic_rx_tx",
+      "value": "Rx: %1$s Tx: %2$s"
+    },
+    {
+      "name": "pre_no_logs",
+      "value": "No log data yet"
+    },
+    {
+      "name": "pre_dir_rx",
+      "value": "Rx"
+    },
+    {
+      "name": "pre_dir_tx",
+      "value": "Tx"
+    },
+    {
+      "name": "pre_hs_init",
+      "value": "Handshake initiation"
+    },
+    {
+      "name": "pre_hs_resp",
+      "value": "Handshake response"
+    },
+    {
+      "name": "pre_data",
+      "value": "Data"
+    },
+    {
+      "name": "pre_unknown",
+      "value": "Unknown data"
+    },
+    {
+      "name": "vm_peer_not_domain",
+      "value": "Peer address is not a domain; no DNS resolve needed"
+    },
+    {
+      "name": "pre_starting",
+      "value": "Turning on"
+    },
+    {
+      "name": "pre_stopping",
+      "value": "Turning off"
+    },
+    {
+      "name": "pre_switching",
+      "value": "Switching"
+    },
+    {
+      "name": "edit_tag_keepalive",
+      "value": "Keepalive interval"
+    },
+    {
+      "name": "vpn_busy",
+      "value": "VPN is %1$s; please wait"
+    },
+    {
+      "name": "vpn_start_timeout",
+      "value": "VPN start confirmation timed out; check the connection status"
+    },
+    {
+      "name": "vpn_stop_timeout",
+      "value": "VPN stop timed out: system DNS may remain; toggle Wi-Fi or airplane mode once"
+    },
+    {
+      "name": "vpn_start_failed",
+      "value": "Failed to start VPN: %1$s"
+    },
+    {
+      "name": "vpn_start_failed_short",
+      "value": "Failed to start VPN"
+    },
+    {
+      "name": "editvm_dup_app",
+      "value": "This app is already in the list"
+    },
+    {
+      "name": "evm_name_empty",
+      "value": "Device name cannot be empty"
+    },
+    {
+      "name": "evm_privkey_bad",
+      "value": "Invalid local private key format"
+    },
+    {
+      "name": "evm_pubkey_bad",
+      "value": "Invalid local public key format"
+    },
+    {
+      "name": "evm_dns_bad",
+      "value": "Invalid DNS address (%1$s): must be a valid IPv4 or IPv6 address"
+    },
+    {
+      "name": "evm_need_peer",
+      "value": "At least one peer is required"
+    },
+    {
+      "name": "evm_peer_pubkey_bad",
+      "value": "Invalid peer public key format"
+    },
+    {
+      "name": "evm_peer_endpoint_empty",
+      "value": "Peer endpoint address is empty"
+    },
+    {
+      "name": "evm_peer_endpoint_bad",
+      "value": "Invalid address: expected IP:port or domain:port, value=%1$s"
+    },
+    {
+      "name": "evm_port_range",
+      "value": "Port must be in the range 0-65535"
+    },
+    {
+      "name": "evm_need_route",
+      "value": "At least one allowed IP (route) is required"
+    }
+  ]
+}

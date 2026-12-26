@@ -20,10 +20,11 @@ import { ComponentContent, promptAction, SymbolGlyphModifier } from '@kit.ArkUI'
 import { LLog } from 'wg_tunnel/src/main/ets/tools/LLog';
 import { WireGuardNav } from '../model/WireGuardNav';
 import { QRCodeNewConfig, QRCodeNewConfig as QRCodeNewParams, QRCodeNewWGConfDialog } from './QRCodeNewWGConfDialog';
-import { WGConf, WireGuard, vpnRunStatusState, VpnRunStatusState, VpnRunPhase, StreamLogMessage, VpnEventTag, WGSettingsPrefs } from 'wg_tunnel';
+import { WGConf, WireGuard, vpnRunStatusState, VpnRunStatusState, VpnRunPhase, StreamLogMessage, VpnEventTag, WGSettingsPrefs, vpnStatusTextsFromResources } from 'wg_tunnel';
 import { cardMaterial, floatingMaterial, supportsImmersiveMaterial } from '../ui/WGImmersiveMaterial';
 import { ReviewGuide } from '../model/ReviewGuideManager';
 import { common } from '@kit.AbilityKit';
+import { AppStrings } from '../utils/AppStrings';
 
 const TAG = "WG主页";
 
@@ -219,14 +220,14 @@ export struct WGMainViewNavDest {
     // 当前值改为点击后toast反馈（排序字段/方向/显示信息）
     .menus([
       {
-        value: "刷新",
+        value: $r('app.string.main_menu_refresh'),
         symbolIcon: new SymbolGlyphModifier($r('sys.symbol.arrow_2_circlepath')),
         action: () => {
           WireGuard.event.publishVpnStatusQuery();
           this.vm.loadConfigs().then(() => {
             try {
               this.getUIContext().getPromptAction().showToast({
-                message: `加载了 ${this.vm.wgList.length} 条数据`,
+                message: AppStrings.f('main_loaded_n', `${this.vm.wgList.length}`),
               })
             } catch (error) {
               LLog.error(TAG, error)
@@ -235,39 +236,39 @@ export struct WGMainViewNavDest {
         }
       },
       {
-        value: "设置",
+        value: $r('app.string.main_menu_settings'),
         symbolIcon: new SymbolGlyphModifier($r('sys.symbol.gearshape')),
         action: () => {
           WireGuardNav.navDescToWGSettingPreView(this.nav)
         }
       },
       {
-        value: "排序字段",
+        value: $r('app.string.main_menu_sort_column'),
         symbolIcon: new SymbolGlyphModifier($r('sys.symbol.timer')),
         action: () => {
           this.vm.uiConfig.sortColumnToNext()
           this.getUIContext().getPromptAction().showToast({
-            message: `已按${this.vm.uiConfig.getColumnName()}排序`,
+            message: AppStrings.f('main_sorted_by', this.vm.uiConfig.getColumnName()),
           })
         }
       },
       {
-        value: "排序方向",
+        value: $r('app.string.main_menu_sort_dir'),
         symbolIcon: new SymbolGlyphModifier($r('sys.symbol.timer')),
         action: () => {
           this.vm.uiConfig.listSortAsc = !this.vm.uiConfig.listSortAsc
           this.getUIContext().getPromptAction().showToast({
-            message: `已切换为${this.vm.uiConfig.listSortAsc ? '正序' : '倒序'}`,
+            message: AppStrings.f('main_switched_to', this.vm.uiConfig.listSortAsc ? AppStrings.s('main_sort_asc') : AppStrings.s('main_sort_desc')),
           })
         }
       },
       {
-        value: "显示信息",
+        value: $r('app.string.main_menu_show_info'),
         symbolIcon: new SymbolGlyphModifier($r('sys.symbol.message')),
         action: () => {
           this.vm.uiConfig.listShowSimple = !this.vm.uiConfig.listShowSimple
           this.getUIContext().getPromptAction().showToast({
-            message: `已切换为${this.vm.uiConfig.listShowSimple ? '简略' : '详细'}`,
+            message: AppStrings.f('main_switched_to', this.vm.uiConfig.listShowSimple ? AppStrings.s('main_info_simple') : AppStrings.s('main_info_detailed')),
           })
         }
       },
@@ -305,7 +306,7 @@ export struct WGMainView {
   private rebuildFuncBtn(): void {
     this.funcBtn = [
       {
-        value: "选择conf或者zip文件导入配置",
+        value: AppStrings.s('main_add_import_file'),
         action: () => {
           // 通过文件系统，读取配置文件，识别后添加到数据列表
           this.vm.readWGConfForSystemFile(this.getUIContext())
@@ -315,7 +316,7 @@ export struct WGMainView {
                 try {
                   this.getUIContext().getPromptAction()
                     .showToast({
-                      message: `成功导入 ${wgConf.length} 个配置。`
+                      message: AppStrings.f('main_imported_n', `${wgConf.length}`)
                     })
                 } catch (error) {
                   LLog.error(TAG, error)
@@ -331,7 +332,7 @@ export struct WGMainView {
         }
       },
       {
-        value: "扫描二维码添加",
+        value: AppStrings.s('main_add_scan'),
         action: () => {
           this.vm.scanQRCodeAdd(this.getUIContext())
             .then((wgConf) => {
@@ -356,7 +357,7 @@ export struct WGMainView {
         }
       },
       {
-        value: this.clipboardHasConf ? "从剪贴板读取（已识别到配置）" : "从剪贴板读取（可复制配置添加）",
+        value: this.clipboardHasConf ? AppStrings.s('main_add_clipboard_has') : AppStrings.s('main_add_clipboard_empty'),
         action: () => {
           // 以点击时刻的剪贴板为准（标签可能滞后）：传uiContext先申请剪贴板权限（弹一次系统授权）
           this.vm.readWGConfFromClipboard(this.getUIContext())
@@ -367,12 +368,12 @@ export struct WGMainView {
                 return;
               }
               if (r.noPermission === true) {
-                message = '未获得剪贴板读取权限，无法识别配置';
+                message = AppStrings.s('main_clipboard_no_permission');
               } else if (r.looksLikeConf) {
                 // 格式对得上但参数短缺/非法：透出 C 层 validateConf 的详细原因
-                message = `配置校验未通过：${r.error ?? '未知原因'}`;
+                message = AppStrings.f('main_clipboard_invalid', r.error ?? AppStrings.s('main_clipboard_unknown'));
               } else {
-                message = '剪贴板中未识别到配置，请先复制配置内容';
+                message = AppStrings.s('main_clipboard_not_found');
               }
               try {
                 this.getUIContext().getPromptAction().showToast({ message: message });
@@ -386,7 +387,7 @@ export struct WGMainView {
         }
       },
       {
-        value: "手动添加",
+        value: AppStrings.s('main_add_manual'),
         action: () => {
           WireGuardNav.navDescToNewWGConfigView(this.vm.nav, undefined, () => {
             this.vm.loadConfigs();
@@ -519,9 +520,9 @@ export struct WGMainView {
     }, 950);
   }
 
-  /** 状态条文案（nowTick驱动"收/发X前"响应式滚动） */
+  /** 状态条文案（nowTick驱动"收/发X前"响应式滚动；文案包按当前应用语言取值） */
   get runStatusText(): string {
-    return vpnRunStatusState.buildStatusText(this.nowTick);
+    return vpnRunStatusState.buildStatusText(this.nowTick, 30 * 1000, 3 * 1000, vpnStatusTextsFromResources());
   }
 
   /**
@@ -673,7 +674,7 @@ export struct WGMainView {
    */
   @LocalBuilder
   buildEmptyView() {
-    Text("快来添加一个新配置吧")
+    Text($r('app.string.main_empty_add'))
   }
 
   @Styles
@@ -687,12 +688,12 @@ export struct WGMainView {
   itemEndFunsView(it: RepeatItem<MainItemData>) {
     Row() {
       if (this.isSwipeActionDelete) {
-        Text("松开删除")
+        Text($r('app.string.main_swipe_release'))
           .textAlign(TextAlign.Center)
           .fontColor($r('app.color.swipe_delete_text_color'))
           .deleteStyle()
       } else {
-        Text("删除")
+        Text($r('app.string.main_swipe_delete'))
           .textAlign(TextAlign.Center)
           .fontColor($r('app.color.swipe_delete_text_color'))
           .deleteStyle()

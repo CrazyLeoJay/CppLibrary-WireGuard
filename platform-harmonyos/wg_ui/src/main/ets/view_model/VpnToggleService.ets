@@ -38,6 +38,7 @@
  * @author leojay`fu
  */
 import { UIContext, AppStorageV2, UIUtils } from '@kit.ArkUI';
+import { AppStrings } from '../utils/AppStrings';
 import { LLog, vpnKeepAliveManager, vpnRunStatusState, WireGuard, WGDBConf, VpnEventTag, SubEventCancel } from 'wg_tunnel';
 
 const TAG = 'VpnToggle'
@@ -105,7 +106,7 @@ class VpnToggleServiceImpl {
     if (vpnToggleState.phase !== 'idle') {
       const tip = vpnToggleState.phase === 'starting' ? '开启中'
         : vpnToggleState.phase === 'stopping' ? '关闭中' : '切换中';
-      context.getPromptAction().showToast({ message: `VPN${tip}，请稍候` });
+      context.getPromptAction().showToast({ message: AppStrings.f('vpn_busy', tip) });
       if (onSettled != undefined) {
         onSettled();   // 竞争点击立即恢复自身可点状态（全局禁用门仍生效）
       }
@@ -226,13 +227,13 @@ class VpnToggleServiceImpl {
       if (isOn) {
         if (!ok) {
           // 超时不回滚意图：底层启动仍继续，迟到成功由广播自然更新UI
-          context.getPromptAction().showToast({ message: 'VPN启动确认超时，请查看连接状态' });
+          context.getPromptAction().showToast({ message: AppStrings.s('vpn_start_timeout') });
         }
         return;
       }
       if (!ok) {
         context.getPromptAction().showToast({
-          message: 'VPN关闭超时：系统DNS可能残留，建议开关一次WiFi/飞行模式'
+          message: AppStrings.s('vpn_stop_timeout')
         });
         return;
       }
@@ -256,7 +257,7 @@ class VpnToggleServiceImpl {
         if (isOn) {
           const reason = e != undefined ? String(e) : '';
           context.getPromptAction().showToast({
-            message: reason.length > 0 ? 'VPN启动失败：' + reason : 'VPN启动失败'
+            message: reason.length > 0 ? AppStrings.f('vpn_start_failed', reason) : AppStrings.s('vpn_start_failed_short')
           });
         }
       }
