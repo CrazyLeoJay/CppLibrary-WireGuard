@@ -38,6 +38,7 @@ const KEYS: Record<string, preferences.ValueType> = {
   'net_probe_enabled': false as preferences.ValueType, // 默认关闭
   'review_connect_streak': 0 as preferences.ValueType, // 评论引导：连接成功累计（3次一展示）
   'review_last_show_day': '' as preferences.ValueType, // 评论引导：上次展示日（每天最多一次）
+  'language_follow_system': true as preferences.ValueType, // 语言跟随系统（默认真；点具体语言后置假固化）
 };
 
 /**
@@ -118,6 +119,27 @@ class WGSettingsPrefsImpl {
       return true;
     }
     return this.prefs.getSync('custom_features_enabled', true) as boolean;
+  }
+
+  /**
+   * 语言是否跟随系统（默认真）：
+   * 真=每次启动把应用偏好语言对齐到当前系统语言（见 wg_ui AppLanguage）；
+   * 假=用户已点选具体语言，固化不再跟随。
+   */
+  getLanguageFollowSystem(): boolean {
+    if (!this.prefs) {
+      return true;
+    }
+    return this.prefs.getSync('language_follow_system', true) as boolean;
+  }
+
+  setLanguageFollowSystem(value: boolean): void {
+    if (!this.prefs) {
+      return;
+    }
+    this.prefs.putSync('language_follow_system', value);
+    this.prefs.flushSync();
+    LLog.info(TAG, `languageFollowSystem set to ${value}`);
   }
 
   /**

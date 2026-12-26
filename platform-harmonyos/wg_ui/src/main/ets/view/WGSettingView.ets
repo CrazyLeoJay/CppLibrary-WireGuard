@@ -18,6 +18,7 @@ import WGSettingViewModel from '../view_model/WGOfMeViewModel';
 import { ShareConfigPreviewSheet } from './ShareConfigView';
 import { cardMaterial, dialogMaterial, supportsImmersiveMaterial } from '../ui/WGImmersiveMaterial';
 import { AppStrings } from '../utils/AppStrings';
+import { AppLanguage, applyAppLanguage, applyFollowSystemLanguage } from '../utils/AppLanguage';
 import { i18n } from '@kit.LocalizationKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { ComponentContent, promptAction, SymbolGlyphModifier } from '@kit.ArkUI';
@@ -335,10 +336,13 @@ struct WGSettingView {
   }
 
   /**
-   * 从应用偏好语言解析展示名：'default'=跟随系统；
-   * zh/en/ru 前缀各自原文展示（语言名恒显示自身名字，不随界面语言变化）
+   * 从当前状态解析右侧展示名：跟随标志为真显示「跟随系统」；
+   * 否则按偏好语言前缀显示语言原文（zh/en/ru）
    */
   private resolveLanguageLabel(): string {
+    if (AppLanguage.isFollowSystem()) {
+      return AppStrings.s('setting_lang_follow');
+    }
     const pref: string = i18n.System.getAppPreferredLanguage();
     if (pref.startsWith('zh')) {
       return LANG_NAME_ZH;
@@ -356,9 +360,15 @@ struct WGSettingView {
   @Local langMenuItems: MenuElement[] = [];
   @Local showLangMenu: boolean = false;
 
-  /** 当前偏好语言是否对应某语言项（用于菜单勾选标记） */
-  private isCurrentPref(prefix: string): boolean {
-    return i18n.System.getAppPreferredLanguage().startsWith(prefix);
+  /** 菜单勾选标记：跟随标志为真时仅「跟随系统」带勾，否则按偏好语言前缀匹配 */
+  private markFor(prefix: string | undefined): SymbolGlyphModifier | undefined {
+    if (prefix === undefined) {
+      return AppLanguage.isFollowSystem()
+        ? new SymbolGlyphModifier($r('sys.symbol.checkmark')) : undefined;
+    }
+    return (!AppLanguage.isFollowSystem()
+      && i18n.System.getAppPreferredLanguage().startsWith(prefix))
+      ? new SymbolGlyphModifier($r('sys.symbol.checkmark')) : undefined;
   }
 
   /** 重建语言菜单：跟随系统 + 三种语言名固定原文，当前项带勾选图标 */
@@ -366,35 +376,34 @@ struct WGSettingView {
     this.langMenuItems = [
       {
         value: AppStrings.s('setting_lang_follow'),
+        symbolIcon: this.markFor(undefined),
         action: (): void => {
-          this.applyLanguage('default', AppStrings.s('setting_lang_follow'));
+          applyFollowSystemLanguage();
+          this.afterLanguageChange(AppStrings.s('setting_lang_follow'));
         },
       },
       {
         value: LANG_NAME_ZH,
-        symbolIcon: this.isCurrentPref('zh')
-          ? new SymbolGlyphModifier($r('sys.symbol.checkmark'))
-          : undefined,
+        symbolIcon: this.markFor('zh'),
         action: (): void => {
-          this.applyLanguage('zh-CN', LANG_NAME_ZH);
+          applyAppLanguage('zh-CN');
+          this.afterLanguageChange(LANG_NAME_ZH);
         },
       },
       {
         value: LANG_NAME_EN,
-        symbolIcon: this.isCurrentPref('en')
-          ? new SymbolGlyphModifier($r('sys.symbol.checkmark'))
-          : undefined,
+        symbolIcon: this.markFor('en'),
         action: (): void => {
-          this.applyLanguage('en-US', LANG_NAME_EN);
+          applyAppLanguage('en-US');
+          this.afterLanguageChange(LANG_NAME_EN);
         },
       },
       {
         value: LANG_NAME_RU,
-        symbolIcon: this.isCurrentPref('ru')
-          ? new SymbolGlyphModifier($r('sys.symbol.checkmark'))
-          : undefined,
+        symbolIcon: this.markFor('ru'),
         action: (): void => {
-          this.applyLanguage('ru-RU', LANG_NAME_RU);
+          applyAppLanguage('ru-RU');
+          this.afterLanguageChange(LANG_NAME_RU);
         },
       },
     ];
@@ -426,19 +435,13 @@ struct WGSettingView {
     }
   }
 
-  /** 应用偏好语言切换：设置 + 刷新展示名/勾选 + 提示（跟随系统恢复需重启后完整生效） */
-  private applyLanguage(pref: string, label: string): void {
+  /** 语言变更后的界面收尾：收菜单、刷新展示名与勾选、提示（偏好语言机制即时生效） */
+  private afterLanguageChange(label: string): void {
     this.showLangMenu = false;
-    try {
-      i18n.System.setAppPreferredLanguage(pref);
-    } catch (e) {
-      LLog.warn(TAG, `setAppPreferredLanguage('${pref}') 失败: ${(e as Error).message}`);
-      return;
-    }
     this.langLabel = this.resolveLanguageLabel();
     this.rebuildLangMenu();
     this.getUIContext().getPromptAction().showToast({
-      message: `${AppStrings.f('setting_lang_applied', label)}，${AppStrings.s('setting_lang_restart_hint')}`,
+      message: AppStrings.f('setting_lang_applied', label),
     });
   }
 

@@ -11,3 +11,5 @@ export * from './src/main/ets/custom/WGCustomGate';
 
 export { AppStrings } from './src/main/ets/utils/AppStrings';
 
+export { AppLanguage, applyAppLanguage, applyFollowSystemLanguage, syncFollowSystemLanguageOnLaunch, systemLangToAppPref } from './src/main/ets/utils/AppLanguage';
+

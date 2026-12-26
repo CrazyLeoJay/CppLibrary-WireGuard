@@ -34,6 +34,7 @@ import {
   dispatchAppForeground,
   dispatchMainWindowReady,
   setChannelPaidEnabled,
+  syncFollowSystemLanguageOnLaunch,
 } from 'wg_ui';
 
 const TAG = "EntryAbility"
@@ -68,6 +69,8 @@ export default class EntryAbility extends UIAbility {
     }
     // 多语言取值入口：注入 resourceManager（toast/view_model/动态拼接文案按当前语言取值）
     AppStrings.init(this.context.resourceManager);
+    // 「跟随系统」启动同步：偏好未就绪时内部等待，不阻塞启动（系统语言在应用未运行期间变化时对齐）
+    syncFollowSystemLanguageOnLaunch();
 
     LLog.info(TAG, 'Ability onCreate');
 
