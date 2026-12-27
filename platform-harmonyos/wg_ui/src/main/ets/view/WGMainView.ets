@@ -211,7 +211,7 @@ export struct WGMainViewNavDest {
     // .hideTitleBar(true)
     // .title(this.titleView())
     .title({
-      main: $r('app.string.app_name'),
+      main: $r('app.string.in_app_title'),
       sub: $r('app.string.sub_title'),
     })
     // 鸿蒙7内嵌卡片：页面二级灰底衬托卡片行（深浅色自适应）
