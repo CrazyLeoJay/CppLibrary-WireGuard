@@ -5,10 +5,6 @@
       "value": "page from package"
     },
     {
-      "name": "in_app_title",
-      "value": "WireGuard V+"
-    },
-    {
       "name": "sub_title",
       "value": "VPN-сервис на базе протокола WireGuard"
     },

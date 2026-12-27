@@ -5,10 +5,6 @@
       "value": "page from package"
     },
     {
-      "name": "in_app_title",
-      "value": "WireGuard V+"
-    },
-    {
       "name": "sub_title",
       "value": "基于WireGuard协议开发的VPN服务"
     },
