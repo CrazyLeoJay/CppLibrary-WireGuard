@@ -28,6 +28,7 @@ import {
 } from 'wg_tunnel';
 import {
   AppStrings,
+  attachWGBreakpointListener,
   dispatchAppBackground,
   dispatchAppCreate,
   dispatchAppDestroy,
@@ -120,8 +121,12 @@ export default class EntryAbility extends UIAbility {
       LLog.info(TAG, '页面加载成功');
       // loadContent完成后才能安全获取UIContext，否则窗口状态异常(1300002)
       try {
-        this.uiContext = windowStage.getMainWindowSync().getUIContext();
+        const mainWindow = windowStage.getMainWindowSync();
+        this.uiContext = mainWindow.getUIContext();
         LLog.info(TAG, 'UIContext缓存成功');
+        // 一多断点：系统断点初始化 + windowSizeChange 监听（必须在本回调内，
+        // 提前拿窗口拿到 0×0；自由窗口拖拽/旋转/折叠由此全局驱动）
+        attachWGBreakpointListener(mainWindow);
       } catch (e) {
         LLog.error(TAG, `获取UIContext失败: ${(e as BusinessError).message}`);
       }

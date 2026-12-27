@@ -771,6 +771,10 @@
     {
       "name": "evm_need_route",
       "value": "Требуется хотя бы один маршрут (allowed IP)"
+    },
+    {
+      "name": "common_more",
+      "value": "Ещё"
     }
   ]
 }

@@ -171,6 +171,10 @@
     {
       "name": "share_btn_confirm_text",
       "value": "#FFFFFFFF"
+    },
+    {
+      "name": "wg_titlebar_hover_bg",
+      "value": "#14000000"
     }
   ]
 }

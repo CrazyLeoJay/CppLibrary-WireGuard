@@ -16,12 +16,13 @@
  */
 import WGMainViewModel, { MainItemData } from '../view_model/WGMainViewModel';
 import { vpnToggleState } from '../view_model/VpnToggleService';
-import { ComponentContent, promptAction, SymbolGlyphModifier } from '@kit.ArkUI';
+import { ComponentContent, promptAction } from '@kit.ArkUI';
 import { LLog } from 'wg_tunnel/src/main/ets/tools/LLog';
 import { WireGuardNav } from '../model/WireGuardNav';
 import { QRCodeNewConfig, QRCodeNewConfig as QRCodeNewParams, QRCodeNewWGConfDialog } from './QRCodeNewWGConfDialog';
 import { WGConf, WireGuard, vpnRunStatusState, VpnRunStatusState, VpnRunPhase, StreamLogMessage, VpnEventTag, WGSettingsPrefs, vpnStatusTextsFromResources } from 'wg_tunnel';
 import { cardMaterial, floatingMaterial, supportsImmersiveMaterial } from '../ui/WGImmersiveMaterial';
+import { WGTitleAction, WGTitleBar } from '../ui/WGTitleBar';
 import { ReviewGuide } from '../model/ReviewGuideManager';
 import { common } from '@kit.AbilityKit';
 import { AppStrings } from '../utils/AppStrings';
@@ -192,7 +193,19 @@ export struct WGMainViewNavDest {
 
   build() {
     NavDestination() {
-      WGMainView({ vm: this.vm });
+      // 全自适应标题栏（手机/平板/PC）：系统标题栏关闭，右侧按钮随窗口断点
+      // 自适应（窄屏纯图标→宽屏图标+文字→中档溢出收进「更多」），不再被压缩
+      Column() {
+        WGTitleBar({
+          title: $r('app.string.app_name'),
+          subtitle: $r('app.string.sub_title'),
+          actions: this.buildTitleActions(),
+          showBack: false
+        })
+        WGMainView({ vm: this.vm }).layoutWeight(1)
+      }
+      .width('100%')
+      .height('100%')
     }
     .onReady((info) => {
       // pathInfo 是 NavPathInfo（含路由名/参数），真实栈在 pathStack；
@@ -208,20 +221,23 @@ export struct WGMainViewNavDest {
     .onHidden(() => {
       this.mainPageVisible = false;
     })
-    // .hideTitleBar(true)
-    // .title(this.titleView())
-    .title({
-      main: $r('app.string.app_name'),
-      sub: $r('app.string.sub_title'),
-    })
-    // 鸿蒙7内嵌卡片：页面二级灰底衬托卡片行（深浅色自适应）
+    // 标题栏改自绘 WGTitleBar（根页面无返回键）；页面二级灰底衬托卡片行（深浅色自适应）
+    .hideTitleBar(true)
     .backgroundColor($r('sys.color.background_secondary'))
-    // 菜单文案用静态标签：NavDestination.menus 的动态文案在V2下不随状态刷新，
-    // 当前值改为点击后toast反馈（排序字段/方向/显示信息）
-    .menus([
+  }
+
+  /**
+   * 标题栏动作清单（原 NavDestination.menus 5 项迁移，点击逻辑不变）。
+   * 图标顺带换成表意符号（原 timer/timer/message 为占位不表意）：
+   * 排序字段→sort、排序方向→arrow_up、显示信息→info_circle。
+   * label 同时作为宽屏按钮文字与「更多」菜单项文案，走 $r 资源随语言切换。
+   */
+  private buildTitleActions(): WGTitleAction[] {
+    const actions: WGTitleAction[] = [
       {
-        value: $r('app.string.main_menu_refresh'),
-        symbolIcon: new SymbolGlyphModifier($r('sys.symbol.arrow_2_circlepath')),
+        key: 'refresh',
+        label: $r('app.string.main_menu_refresh'),
+        icon: $r('sys.symbol.arrow_2_circlepath'),
         action: () => {
           WireGuard.event.publishVpnStatusQuery();
           this.vm.loadConfigs().then(() => {
@@ -236,15 +252,17 @@ export struct WGMainViewNavDest {
         }
       },
       {
-        value: $r('app.string.main_menu_settings'),
-        symbolIcon: new SymbolGlyphModifier($r('sys.symbol.gearshape')),
+        key: 'settings',
+        label: $r('app.string.main_menu_settings'),
+        icon: $r('sys.symbol.gearshape'),
         action: () => {
           WireGuardNav.navDescToWGSettingPreView(this.nav)
         }
       },
       {
-        value: $r('app.string.main_menu_sort_column'),
-        symbolIcon: new SymbolGlyphModifier($r('sys.symbol.timer')),
+        key: 'sort_column',
+        label: $r('app.string.main_menu_sort_column'),
+        icon: $r('sys.symbol.sort'),
         action: () => {
           this.vm.uiConfig.sortColumnToNext()
           this.getUIContext().getPromptAction().showToast({
@@ -253,8 +271,9 @@ export struct WGMainViewNavDest {
         }
       },
       {
-        value: $r('app.string.main_menu_sort_dir'),
-        symbolIcon: new SymbolGlyphModifier($r('sys.symbol.timer')),
+        key: 'sort_dir',
+        label: $r('app.string.main_menu_sort_dir'),
+        icon: $r('sys.symbol.arrow_up'),
         action: () => {
           this.vm.uiConfig.listSortAsc = !this.vm.uiConfig.listSortAsc
           this.getUIContext().getPromptAction().showToast({
@@ -263,8 +282,9 @@ export struct WGMainViewNavDest {
         }
       },
       {
-        value: $r('app.string.main_menu_show_info'),
-        symbolIcon: new SymbolGlyphModifier($r('sys.symbol.message')),
+        key: 'show_info',
+        label: $r('app.string.main_menu_show_info'),
+        icon: $r('sys.symbol.info_circle'),
         action: () => {
           this.vm.uiConfig.listShowSimple = !this.vm.uiConfig.listShowSimple
           this.getUIContext().getPromptAction().showToast({
@@ -272,7 +292,8 @@ export struct WGMainViewNavDest {
           })
         }
       },
-    ])
+    ];
+    return actions;
   }
 }
 

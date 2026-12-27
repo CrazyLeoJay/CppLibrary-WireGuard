@@ -27,6 +27,10 @@ struct Index {
         .height('100%')
     }
     .hideTitleBar(true)
+    // 显式单栏：默认 Auto 在 >600vp（平板/PC/自由窗）会自动切 Split，
+    // 把主页压进 240vp 左栏（首页分屏后文本压缩、标题栏按钮被挤的根因）。
+    // 主页全宽交给 WGTitleBar 按窗口断点做自适应。
+    .mode(NavigationMode.Stack)
   }
 }
 
