@@ -138,7 +138,7 @@ namespace WireGuard {
             // 期间又收到数据（need_another）则发完再顺延 10s
             if (out.next.passiveKeepaliveDue != TimePoint{} && now >= out.next.passiveKeepaliveDue) {
                 out.next.passiveKeepaliveDue = out.next.needAnotherKeepalive
-                                                   ? now + std::chrono::nanoseconds(KEEPALIVE_TIMEOUT)
+                                                   ? timePointAfter(now, std::chrono::nanoseconds(KEEPALIVE_TIMEOUT))
                                                    : TimePoint{};
                 out.next.needAnotherKeepalive = false;
                 out.actions |= OT_PASSIVE_KEEPALIVE;

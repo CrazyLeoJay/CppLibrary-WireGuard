@@ -77,10 +77,10 @@ namespace WireGuard {
     }
 
     void Peer::onHandshakeSent() {
-        const auto jitter = rekeyJitterMs();
+        const auto jitterNs = std::chrono::duration_cast<std::chrono::nanoseconds>(rekeyJitterMs());
         std::lock_guard<std::mutex> guard(timersMutex_);
         // 官方 handshake_initiated（timers.c:182-187）：重传定时器 REKEY_TIMEOUT+jitter
-        retransmitDue_ = Clock::now() + std::chrono::nanoseconds(REKEY_TIMEOUT) + jitter;
+        retransmitDue_ = timePointAfter(Clock::now(), std::chrono::nanoseconds(REKEY_TIMEOUT) + jitterNs);
         // 官方 any_authenticated_packet_sent（timers.c:168-171）：清被动心跳
         passiveKeepaliveDue_ = TimePoint{};
     }
@@ -94,13 +94,14 @@ namespace WireGuard {
     }
 
     void Peer::onRealDataSent() {
-        const auto jitter = rekeyJitterMs();
+        const auto jitterNs = std::chrono::duration_cast<std::chrono::nanoseconds>(rekeyJitterMs());
         std::lock_guard<std::mutex> guard(timersMutex_);
         // 官方 any_authenticated_packet_sent：清被动心跳
         passiveKeepaliveDue_ = TimePoint{};
         // 官方 data_sent（timers.c:145-151）：真实数据发出后武装 15s 新握手定时器（若未武装）
         if (newHandshakeDue_ == TimePoint{}) {
-            newHandshakeDue_ = Clock::now() + std::chrono::nanoseconds(KEEPALIVE_TIMEOUT + REKEY_TIMEOUT) + jitter;
+            newHandshakeDue_ = timePointAfter(Clock::now(),
+                                              std::chrono::nanoseconds(KEEPALIVE_TIMEOUT + REKEY_TIMEOUT) + jitterNs);
         }
     }
 
@@ -124,7 +125,7 @@ namespace WireGuard {
         newHandshakeDue_ = TimePoint{};
         // 官方 data_received（timers.c:154-163）：收到真实数据武装被动心跳 10s（在途则记顺延）
         if (passiveKeepaliveDue_ == TimePoint{}) {
-            passiveKeepaliveDue_ = Clock::now() + std::chrono::nanoseconds(KEEPALIVE_TIMEOUT);
+            passiveKeepaliveDue_ = timePointAfter(Clock::now(), std::chrono::nanoseconds(KEEPALIVE_TIMEOUT));
         } else {
             needAnotherKeepalive_ = true;
         }
@@ -135,7 +136,7 @@ namespace WireGuard {
     void Peer::onSessionDerived() {
         std::lock_guard<std::mutex> guard(timersMutex_);
         // 官方 session_derived（timers.c:203-207）：新会话派生 → 武装 540s 密钥清零
-        zeroKeyDue_ = Clock::now() + std::chrono::nanoseconds(REJECT_AFTER_TIME_X3);
+        zeroKeyDue_ = timePointAfter(Clock::now(), std::chrono::nanoseconds(REJECT_AFTER_TIME_X3));
     }
 
     void Peer::onRetransmitGiveUp() {
@@ -145,7 +146,7 @@ namespace WireGuard {
         passiveKeepaliveDue_ = TimePoint{};
         needAnotherKeepalive_ = false;
         if (zeroKeyDue_ == TimePoint{}) {
-            zeroKeyDue_ = Clock::now() + std::chrono::nanoseconds(REJECT_AFTER_TIME_X3);
+            zeroKeyDue_ = timePointAfter(Clock::now(), std::chrono::nanoseconds(REJECT_AFTER_TIME_X3));
         }
         stagedPackets_ = std::queue<std::vector<uint8_t> >(); // 官方 wg_packet_purge_staged_packets
     }
