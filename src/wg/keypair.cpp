@@ -203,11 +203,27 @@ namespace WireGuard {
             throw WGException("超过最大消息数量");
         }
 
-        // 检查密钥生存时间
-        uint64_t now = getCurrentTimeNs();
-        if (sending.isExpired(now, REKEY_AFTER_TIME)) {
-            throw WGException("当密钥已过期");
+        // 官方语义（send.c keep_key_fresh + staged 发送门）：发起方会话龄超 REKEY_AFTER_TIME(120s)
+        // 重握手；任意角色会话龄超 REJECT_AFTER_TIME(180s) 拒绝再用（原 isExpired 死代码复活）
+        const uint64_t age = getCurrentTimeNs() - sending.birthdate;
+        if (iAmTheInitiator && age > REKEY_AFTER_TIME) {
+            throw WGException("发起方会话已超过 REKEY_AFTER_TIME");
         }
+        if (age > REJECT_AFTER_TIME) {
+            // 官方 out_invalid：会话超龄拒绝发送（年龄门每次发送前都会重查，无需置位失效）
+            throw WGException("会话已超过 REJECT_AFTER_TIME");
+        }
+    }
+
+    uint64_t KeyPair::sendingAgeNs() const { return getCurrentTimeNs() - sending.birthdate; }
+
+    bool KeyPair::sendingRejectAfterExpired() const { return sendingAgeNs() > REJECT_AFTER_TIME; }
+
+    bool KeyPair::sendingRekeyAfterDue() const {
+        if (sendingCounter.load(std::memory_order_relaxed) >= REKEY_AFTER_MESSAGES) {
+            return true;
+        }
+        return iAmTheInitiator && sendingAgeNs() > REKEY_AFTER_TIME;
     }
 
     bool KeyPair::isExpired() const {

@@ -29,8 +29,10 @@
 #include "keypair.h"
 #include "entity.h"
 #include "tools/peer_domain.h"
+#include "tools/peer_stale.h"
 #include <condition_variable>
 #include <queue>
+#include <random>
 #include <stdint.h>
 #include "version.h"
 
@@ -88,6 +90,19 @@ namespace WireGuard {
         TimePoint lastDataSent_{Clock::now()}; // 最后一次发送数据的时间
         TimePoint lastDataReceived_{Clock::now()}; // 最后一次接收数据的时间
         TimePoint lastKeepaliveSent_{Clock::now() - std::chrono::seconds(100)}; // 最后一次发送 Keepalive 的时间
+
+        // ========== 官方握手维护定时器（内核 timers.c 的轮询等价，规则见 tools/peer_stale.h） ==========
+        // 到期时刻由事件钩子武装（onXxx），心跳线程每轮 timersSnapshot → advanceOfficialTimers 裁决。
+        // 全部转移在 timersMutex_ 下成对读写
+        mutable std::mutex timersMutex_;
+        TimePoint retransmitDue_{TimePoint{}}; // 重传定时器到期；epoch0=未武装
+        TimePoint newHandshakeDue_{TimePoint{}}; // 15s 新握手定时器到期；epoch0=未武装
+        TimePoint passiveKeepaliveDue_{TimePoint{}}; // 被动心跳定时器到期；epoch0=未武装
+        TimePoint zeroKeyDue_{TimePoint{}}; // 540s 密钥清零定时器到期；epoch0=未武装
+        bool needAnotherKeepalive_{false}; // 被动心跳期间又收到数据：发完顺延一轮
+        bool sentLastminuteHandshake_{false}; // 收到数据侧"最后一分钟握手"（165s，一次性）
+        bool initialProbeDone_{false}; // 官方 device up 探测（启动心跳）只做一次
+        std::mt19937 jitterRng_{}; // 官方握手定时器 0~333ms 抖动（构造时以随机设备播种）
 
         // ========== 状态标志 ==========
         std::atomic<int> handshakeAttempts_{0}; // 握手尝试次数（原子操作）
@@ -217,6 +232,73 @@ namespace WireGuard {
          * @return  返回还需要等待的心跳时间
          */
         std::chrono::milliseconds heartbeatPacketSendWaitTime() const;
+
+        // ===== 官方定时器事件钩子（对齐内核 timers.c 各事件；详见 tools/peer_stale.h） =====
+
+        /** 握手请求已发出（markHandshakeSent 内部调用）：武装重传定时器 REKEY_TIMEOUT+jitter，清被动心跳 */
+        void onHandshakeSent();
+
+        /** 握手完成（收到响应并建立会话）：停重传、尝试计数清零、复位"最后一分钟握手" */
+        void onHandshakeComplete();
+
+        /** 真实数据已发出（不含心跳/握手）：武装 15s 新握手定时器（未武装时），清被动心跳 */
+        void onRealDataSent();
+
+        /** 心跳包已发出：清被动心跳 */
+        void onKeepaliveSent();
+
+        /** 收到任何认证包（握手/心跳/数据）：清 15s 新握手定时器，刷新持久心跳计时基准 */
+        void onAnyAuthenticatedReceived();
+
+        /** 收到真实数据（不含心跳）：武装被动心跳 10s（已在途则记顺延标记），并清 15s 定时器 */
+        void onRealDataReceived();
+
+        /** 新会话已派生（beginSession）：武装 540s 密钥清零定时器 */
+        void onSessionDerived();
+
+        /** 握手重传放弃（官方 give-up）：停重传与被动心跳，武装 540s 清零，清排队包 */
+        void onRetransmitGiveUp();
+
+        /** 官方 zero_key_material：清握手状态机与全部密钥材料（540s 到期） */
+        void zeroKeyMaterial();
+
+        /** @return 540s 密钥清零定时器是否已到期（已武装且到时） */
+        bool zeroKeyDueReached() const;
+
+        // ===== 官方 keepalive 发送门（内核 send.c：staged 发送门 + keep_key_fresh） =====
+
+        /** 无会话/发送失效/会话龄超 REJECT_AFTER_TIME：不再发心跳，直接重握手 */
+        bool keepaliveSendRejected() const;
+
+        /** 当前没有任何会话密钥（从未连接/官方 540s 清零后）：心跳线程据此自由补发握手 */
+        bool hasNoSessionKeypair() const;
+
+        /** 官方 keep_key_fresh：计数超限，或发起方会话龄超 REKEY_AFTER_TIME → 发出心跳后重握手 */
+        bool keepaliveKeepFreshDue() const;
+
+        /** 官方收到数据侧"最后一分钟握手"（165s，一次性；onHandshakeComplete 复位）。命中返回 true 并置位 */
+        bool consumeLastminuteHandshake();
+
+        /** 非重传触发的握手发起（官方 send_queued_handshake_initiation(!is_retry)）：尝试计数清零 */
+        void resetHandshakeAttempts();
+
+        /** 官方 give-up 时清空排队包（wg_packet_purge_staged_packets） */
+        void purgeStagedPackets();
+
+        // ===== 官方定时器快照（心跳线程轮询用，见 tools/peer_stale.h） =====
+
+        Tools::OfficialTimerState timersSnapshot() const;
+
+        void applyTimersState(const Tools::OfficialTimerState &state);
+
+        /** @return 最近一个已武装定时器的剩余等待；无武装定时器返回 -1 */
+        std::chrono::milliseconds nextTimerWait() const;
+
+        /** 官方 device up 探测（device.c:54-58 启动心跳）：仅首次返回 true */
+        bool consumeInitialProbe();
+
+        /** @return 官方握手定时器抖动：0~REKEY_TIMEOUT_JITTER_MAX_MS 随机毫秒 */
+        std::chrono::milliseconds rekeyJitterMs();
 
         /**
          * 加密数据包为要发送的数据 并且打包为 MessageData 格式
