@@ -42,11 +42,14 @@ export interface WGTitleAction {
  * 解决右侧功能按钮在宽窗下被压缩的问题。渲染形态按系统断点
  * （WGBreakpoint，EntryAbility 挂接后全局生效）切换：
  *
- * | 断点            | 形态                                   |
- * |-----------------|----------------------------------------|
- * | WIDTH_XS/SM     | 全部动作纯图标（40vp 热区）            |
- * | WIDTH_MD        | 前 3 个「图标+文字」，其余收进「更多」 |
- * | WIDTH_LG/XL     | 全部「图标+文字」，更多动作自动放开    |
+ * | 断点            | 形态                                            |
+ * |-----------------|-------------------------------------------------|
+ * | WIDTH_XS/SM     | 前 2 个纯图标，其余收进「更多」（保护标题区）   |
+ * | WIDTH_MD        | 前 3 个「图标+文字」，其余收进「更多」          |
+ * | WIDTH_LG/XL     | 全部「图标+文字」，更多动作自动放开             |
+ *
+ * 标题区保底：constraintSize minWidth 120vp——任何档位下按钮区都压缩不到
+ * 标题文本；标题过长时在自身区域内省略（文本截断≠被按钮挤压）。
  *
  * 合规（官方一多规格）：图标恒定 24vp（SPEC-12 ≥8vp ✓，一排 ≤8 ✓）；
  * 标题字号梯度 20→22→24fp（SPEC-13 平板 ≤1.5x ✓）；键鼠端 hover 高亮。
@@ -60,7 +63,7 @@ export struct WGTitleBar {
   @Param @Require title: ResourceStr;
   /** 副标题（可选，单行，超宽省略） */
   @Param subtitle: ResourceStr | undefined = undefined;
-  /** 右侧动作列表（顺序即显示顺序；md 档溢出时尾部收进「更多」） */
+  /** 右侧动作列表（顺序即显示顺序；sm 超 2 个 / md 超 3 个的尾部动作收进「更多」） */
   @Param actions: WGTitleAction[] = [];
   /** 是否显示返回键（根页面不显示） */
   @Param showBack: boolean = false;
@@ -84,20 +87,36 @@ export struct WGTitleBar {
     return this.bp.widthBp === WidthBreakpoint.WIDTH_MD;
   }
 
-  /** 当前档位应直接展开的动作（md 只展开前 3 个，其余进「更多」） */
-  private visibleActions(): WGTitleAction[] {
-    if (this.isMedium() && this.actions.length > 3) {
-      return this.actions.slice(0, 3);
+  /**
+   * 当前档位最多直接展开的动作数（超出收进「更多」四点菜单）：
+   * sm/xs 手机竖屏 2 个（保证标题区宽度，按钮不挤压标题）、md 3 个、lg/xl 全部。
+   */
+  private maxVisibleActions(): number {
+    if (this.isCompact()) {
+      return 2;
     }
-    return this.actions;
+    if (this.isMedium()) {
+      return 3;
+    }
+    return this.actions.length;
   }
 
-  /** 当前档位收进「更多」菜单的动作（md 且动作多于 3 个时非空） */
-  private overflowActions(): WGTitleAction[] {
-    if (this.isMedium() && this.actions.length > 3) {
-      return this.actions.slice(3);
+  /** 当前档位应直接展开的动作（超出上限的尾部动作进「更多」） */
+  private visibleActions(): WGTitleAction[] {
+    const max: number = this.maxVisibleActions();
+    if (this.actions.length <= max) {
+      return this.actions;
     }
-    return [];
+    return this.actions.slice(0, max);
+  }
+
+  /** 当前档位收进「更多」菜单的动作（直接展开数不足时非空） */
+  private overflowActions(): WGTitleAction[] {
+    const max: number = this.maxVisibleActions();
+    if (this.actions.length <= max) {
+      return [];
+    }
+    return this.actions.slice(max);
   }
 
   /** 标题字号梯度：sm 20fp → md 22fp(1.1x) → lg/xl 24fp(1.2x)，≤1.5x 合规 */
@@ -145,7 +164,8 @@ export struct WGTitleBar {
         })
       }
 
-      // 标题区：layoutWeight 吃掉剩余宽度，minWidth 0 保证极窄窗时优雅截断
+      // 标题区：layoutWeight 吃掉剩余宽度；minWidth 120 是硬保障——按钮再多
+      // 也压缩不到标题文本（超窄窗下溢出的是按钮区，标题恒 ≥120vp）
       Column() {
         Text(this.title)
           .fontSize(this.titleFontSize())
@@ -164,7 +184,7 @@ export struct WGTitleBar {
       .alignItems(HorizontalAlign.Start)
       .justifyContent(FlexAlign.Center)
       .layoutWeight(1)
-      .constraintSize({ minWidth: 0 })
+      .constraintSize({ minWidth: 120 })
       .margin({ left: this.showBack ? 4 : 8 })
 
       // 动作区：随断点切换 图标 / 图标+文字 / 溢出收纳
