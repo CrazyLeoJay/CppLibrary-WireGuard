@@ -116,10 +116,35 @@ export struct WGTitleBar {
   private static readonly MORE_RESERVE: number = 48;
   /** 默认三按钮态（2 图标 + 菜单）所需最小宽度（vp） */
   private static readonly DEFAULT_TRIO_MIN: number = 136;
+  /** 带字按钮估宽基数：图标 24 + 图文间距 6 + 左右内边距 24 + 项间距 4（vp） */
+  private static readonly LABELED_BASE: number = 58;
+  /** 静态短标签按钮估宽兜底（刷新/设置等 2-4 字级标签，vp） */
+  private static readonly STATIC_LABELED_EST: number = 85;
+  /** 12fp 字号估宽：CJK 全角 12vp/字符，拉丁/西里尔约 6.5vp/字符 */
+  private static readonly CJK_CHAR_VP: number = 12;
+  private static readonly LATIN_CHAR_VP: number = 6.5;
+
+  /** 粗估文本渲染宽度（vp）——按码位粗分全角/半角，仅用于放得下几个的判定 */
+  private estimateTextWidth(text: string): number {
+    let w: number = 0;
+    for (let i = 0; i < text.length; i++) {
+      w += text.charCodeAt(i) >= 0x2E80 ? WGTitleBar.CJK_CHAR_VP : WGTitleBar.LATIN_CHAR_VP;
+    }
+    return w;
+  }
+
+  /** 带字按钮估宽：有 dynamicLabel 的按实际文案估（含当前状态值），静态标签用兜底常数 */
+  private estimateActionWidth(a: WGTitleAction): number {
+    if (a.dynamicLabel !== undefined) {
+      return WGTitleBar.LABELED_BASE + this.estimateTextWidth(a.dynamicLabel());
+    }
+    return WGTitleBar.STATIC_LABELED_EST;
+  }
 
   /**
    * 当前阶段最多直接展开的动作数（超出收进「更多」四点菜单）：
-   * - lg/xl：全部（带文本）；
+   * - lg/xl：带字按钮按估宽从左到右逐个放，放不下的尾部动作回落「更多」
+   *   （带状态值的文案较长，俄语/英语在 lg 下限可能放不下全部）；
    * - md：按窗口宽度动态放出纯图标（为「更多」按钮留位），全放得下则无菜单；
    * - sm：默认 2 个（刷新/设置 + 菜单，恒三按钮态）；
    * - 最窄（连默认三按钮都放不下）：0 个——全部进菜单。
@@ -127,7 +152,23 @@ export struct WGTitleBar {
   private maxVisibleActions(): number {
     const total: number = this.actions.length;
     if (this.isLabeled()) {
-      return total;
+      const width: number = this.bp.widthVp;
+      if (width <= 0) {
+        // 断点未挂接/宽度未知：回落全展开
+        return total;
+      }
+      const avail: number = this.availForActions();
+      let used: number = 0;
+      let count: number = 0;
+      for (let i = 0; i < total; i++) {
+        const itemW: number = this.estimateActionWidth(this.actions[i]);
+        if (used + itemW > avail) {
+          break;
+        }
+        used += itemW;
+        count++;
+      }
+      return count;
     }
     if (this.isMedium()) {
       const width: number = this.bp.widthVp;
@@ -258,12 +299,13 @@ export struct WGTitleBar {
               a.action();
             })
           } else {
-            // 空间足够（lg/xl）：图标+文本标签（图标恒 24vp，文字 12fp ≥8vp 合规）
+            // 空间足够（lg/xl）：图标+文本标签（图标恒 24vp，文字 12fp ≥8vp 合规）；
+            // 带状态值的动作显示当前值（渲染栈内读 @Trace，切换即重建刷新）
             Row({ space: 6 }) {
               SymbolGlyph(a.icon)
                 .fontSize(24)
                 .fontColor([$r('sys.color.font_primary')])
-              Text(a.label)
+              Text(a.dynamicLabel !== undefined ? a.dynamicLabel() : a.label)
                 .fontSize(12)
                 .fontColor($r('sys.color.font_secondary'))
                 .maxLines(1)
