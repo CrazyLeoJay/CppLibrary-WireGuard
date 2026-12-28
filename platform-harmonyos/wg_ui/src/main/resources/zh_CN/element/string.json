@@ -317,6 +317,30 @@
       "value": "已切换为%1$s"
     },
     {
+      "name": "main_menu_sort_column_fmt",
+      "value": "排序字段：%1$s"
+    },
+    {
+      "name": "main_menu_sort_dir_fmt",
+      "value": "排序方向：%1$s"
+    },
+    {
+      "name": "main_menu_show_info_fmt",
+      "value": "显示信息：%1$s"
+    },
+    {
+      "name": "main_column_config_name",
+      "value": "配置名称"
+    },
+    {
+      "name": "main_column_update_time",
+      "value": "更新时间"
+    },
+    {
+      "name": "main_column_create_time",
+      "value": "创建时间"
+    },
+    {
       "name": "main_sort_asc",
       "value": "正序"
     },

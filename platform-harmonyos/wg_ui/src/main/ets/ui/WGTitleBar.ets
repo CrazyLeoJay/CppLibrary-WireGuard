@@ -28,8 +28,15 @@ const TAG = "WG标题栏";
 export interface WGTitleAction {
   /** 业务标识（ForEach key，如 'refresh'） */
   key: string;
-  /** 动作标签（宽屏随图标显示；也是「更多」菜单项文案） */
+  /** 动作标签（宽屏随图标显示；「更多」菜单项的兜底文案） */
   label: ResourceStr;
+  /**
+   * 动态文案提供器（可选）：「更多」菜单项用它显示当前状态值
+   * （如「排序方向：正序」）。在标题栏 build 渲染栈内求值——闭包内读取
+   * @Trace 状态即注册依赖，状态变化触发标题栏重建、换新菜单数组刷新
+   * （V2 动态文案坑的标准解法，参考 FAB/语言菜单的整体重建模式）。
+   */
+  dynamicLabel?: () => string;
   /** 符号图标资源（sys.symbol.*） */
   icon: Resource;
   /** 点击回调 */
@@ -170,11 +177,13 @@ export struct WGTitleBar {
     return 20;
   }
 
-  /** 「更多」菜单项（由溢出动作生成；每次 build 换新数组，规避 V2 动态文案不刷新坑） */
+  /** 「更多」菜单项（由溢出动作生成；每次 build 换新数组，规避 V2 动态文案不刷新坑。
+   *  带 dynamicLabel 的项在此求值——闭包读 @Trace 状态即注册渲染依赖，状态变化
+   *  自动重建本组件并换新数组，菜单文案始终反映当前状态） */
   private overflowMenuItems(): MenuElement[] {
     return this.overflowActions().map((a: WGTitleAction): MenuElement => {
       return {
-        value: a.label,
+        value: a.dynamicLabel !== undefined ? a.dynamicLabel() : a.label,
         symbolIcon: new SymbolGlyphModifier(a.icon),
         action: (): void => {
           a.action();

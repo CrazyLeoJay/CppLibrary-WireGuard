@@ -29,6 +29,7 @@ import { common } from '@kit.AbilityKit';
 import WGAppException from 'wg_tunnel/src/main/ets/error/WGAppException';
 import { AppErrorCode } from 'wg_tunnel/src/main/ets/error/AppErrorCode';
 import { PersistenceV2, UIUtils } from '@kit.ArkUI';
+import { AppStrings } from '../utils/AppStrings';
 
 const TAG = "主页"
 
@@ -390,15 +391,16 @@ export class MainUiConfig {
   @Trace listShowSimple: boolean = true;
   @Trace sortColumn: SortColumnName = SortColumnName.create_time
 
+  /** 当前排序列的本地化名称（标题栏菜单/toast 共用；i18n 前曾硬编码中文） */
   getColumnName(): string {
     switch (this.sortColumn) {
       case SortColumnName.config_name:
-        return "配置名称"
+        return AppStrings.s('main_column_config_name')
       case SortColumnName.update_time:
-        return "更新时间"
+        return AppStrings.s('main_column_update_time')
       case SortColumnName.create_time:
       default:
-        return "创建时间"
+        return AppStrings.s('main_column_create_time')
     }
   }
 

@@ -317,6 +317,30 @@
       "value": "Switched to %1$s"
     },
     {
+      "name": "main_menu_sort_column_fmt",
+      "value": "Sort column: %1$s"
+    },
+    {
+      "name": "main_menu_sort_dir_fmt",
+      "value": "Sort direction: %1$s"
+    },
+    {
+      "name": "main_menu_show_info_fmt",
+      "value": "Show info: %1$s"
+    },
+    {
+      "name": "main_column_config_name",
+      "value": "Config name"
+    },
+    {
+      "name": "main_column_update_time",
+      "value": "Updated"
+    },
+    {
+      "name": "main_column_create_time",
+      "value": "Created"
+    },
+    {
       "name": "main_sort_asc",
       "value": "ascending"
     },

@@ -317,6 +317,30 @@
       "value": "Переключено: %1$s"
     },
     {
+      "name": "main_menu_sort_column_fmt",
+      "value": "Сортировка: %1$s"
+    },
+    {
+      "name": "main_menu_sort_dir_fmt",
+      "value": "Направление: %1$s"
+    },
+    {
+      "name": "main_menu_show_info_fmt",
+      "value": "Отображение: %1$s"
+    },
+    {
+      "name": "main_column_config_name",
+      "value": "Название"
+    },
+    {
+      "name": "main_column_update_time",
+      "value": "Изменено"
+    },
+    {
+      "name": "main_column_create_time",
+      "value": "Создано"
+    },
+    {
       "name": "main_sort_asc",
       "value": "по возрастанию"
     },

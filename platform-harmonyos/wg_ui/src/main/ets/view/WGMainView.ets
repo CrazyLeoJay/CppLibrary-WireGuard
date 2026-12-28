@@ -262,6 +262,10 @@ export struct WGMainViewNavDest {
       {
         key: 'sort_column',
         label: $r('app.string.main_menu_sort_column'),
+        // 菜单项文案带当前值（渲染栈内读 @Trace 状态，变化即重建刷新）
+        dynamicLabel: (): string => {
+          return AppStrings.f('main_menu_sort_column_fmt', this.vm.uiConfig.getColumnName());
+        },
         icon: $r('sys.symbol.sort'),
         action: () => {
           this.vm.uiConfig.sortColumnToNext()
@@ -273,6 +277,10 @@ export struct WGMainViewNavDest {
       {
         key: 'sort_dir',
         label: $r('app.string.main_menu_sort_dir'),
+        dynamicLabel: (): string => {
+          return AppStrings.f('main_menu_sort_dir_fmt',
+            this.vm.uiConfig.listSortAsc ? AppStrings.s('main_sort_asc') : AppStrings.s('main_sort_desc'));
+        },
         icon: $r('sys.symbol.arrow_up'),
         action: () => {
           this.vm.uiConfig.listSortAsc = !this.vm.uiConfig.listSortAsc
@@ -284,6 +292,10 @@ export struct WGMainViewNavDest {
       {
         key: 'show_info',
         label: $r('app.string.main_menu_show_info'),
+        dynamicLabel: (): string => {
+          return AppStrings.f('main_menu_show_info_fmt',
+            this.vm.uiConfig.listShowSimple ? AppStrings.s('main_info_simple') : AppStrings.s('main_info_detailed'));
+        },
         icon: $r('sys.symbol.info_circle'),
         action: () => {
           this.vm.uiConfig.listShowSimple = !this.vm.uiConfig.listShowSimple
