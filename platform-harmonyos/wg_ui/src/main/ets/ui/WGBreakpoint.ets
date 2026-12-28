@@ -45,6 +45,8 @@ const TAG = "WG断点";
 export class WGBreakpointState {
   /** 当前窗口横向断点（系统枚举：WIDTH_XS/SM/MD/LG/XL），随窗口变化自动更新 */
   @Trace widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
+  /** 当前窗口宽度（vp），windowSizeChange 实时更新；0 表示尚未挂接/获取失败 */
+  @Trace widthVp: number = 0;
 }
 
 /** 取全局断点状态单例（写入侧与消费侧必须共用同一个 connect 连接） */
@@ -68,12 +70,14 @@ export function attachWGBreakpointListener(mainWindow: window.Window): void {
     const ui: UIContext = mainWindow.getUIContext();
     // 初始值：与监听缺一不可，只有监听没有初值会首次渲染用错默认值
     state.widthBp = ui.getWindowWidthBreakpoint();
-    mainWindow.on('windowSizeChange', () => {
-      // 回调只更新 UI 状态；断点由系统按窗口宽度实时判定
+    state.widthVp = ui.px2vp(mainWindow.getWindowProperties().windowRect.width);
+    mainWindow.on('windowSizeChange', (size: window.Size) => {
+      // 回调只更新 UI 状态：宽度实时换算 + 断点由系统按窗口宽度判定
+      state.widthVp = ui.px2vp(size.width);
       state.widthBp = ui.getWindowWidthBreakpoint();
     });
     bpListenerAttached = true;
-    LLog.info(TAG, `断点监听已挂接，初始断点=${state.widthBp}`);
+    LLog.info(TAG, `断点监听已挂接，初始断点=${state.widthBp}，宽度=${state.widthVp}vp`);
   } catch (e) {
     // 失败不阻断启动流程：组件回落 WIDTH_SM 默认值（手机形态），下次启动重试
     LLog.error(TAG, `断点监听挂接失败: ${(e as BusinessError).message}`);

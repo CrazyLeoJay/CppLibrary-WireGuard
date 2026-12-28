@@ -42,13 +42,16 @@ export interface WGTitleAction {
  * 解决右侧功能按钮在宽窗下被压缩的问题。渲染形态按系统断点
  * （WGBreakpoint，EntryAbility 挂接后全局生效）切换：
  *
- * | 断点            | 形态                                            |
- * |-----------------|-------------------------------------------------|
- * | WIDTH_XS/SM     | 前 2 个纯图标，其余收进「更多」（保护标题区）   |
- * | WIDTH_MD        | 前 3 个「图标+文字」，其余收进「更多」          |
- * | WIDTH_LG/XL     | 全部「图标+文字」，更多动作自动放开             |
+ * 三阶段渐进披露（右侧按钮随窗口宽度压缩/释放）：
  *
- * 标题区保底：constraintSize minWidth 120vp——任何档位下按钮区都压缩不到
+ * | 阶段 | 触发条件                              | 形态                                        |
+ * |------|---------------------------------------|---------------------------------------------|
+ * | 最短 | 宽度放不下「2 图标+菜单」（<约280vp） | 全部动作收进「更多」菜单，只显四点按钮      |
+ * | 默认 | 手机正常宽度（sm）                    | 刷新/设置 2 个图标 + 「更多」菜单，恒三按钮 |
+ * | 变大 | md 及以上                             | 菜单内图标按钮按宽度动态放出（纯图标）      |
+ * | 足够 | lg/xl（平板/PC，≥840vp）              | 空间足够，全部升级「图标+文本」             |
+ *
+ * 标题区保底：constraintSize minWidth 120vp——任何阶段下按钮区都压缩不到
  * 标题文本；标题过长时在自身区域内省略（文本截断≠被按钮挤压）。
  *
  * 合规（官方一多规格）：图标恒定 24vp（SPEC-12 ≥8vp ✓，一排 ≤8 ✓）；
@@ -63,7 +66,7 @@ export struct WGTitleBar {
   @Param @Require title: ResourceStr;
   /** 副标题（可选，单行，超宽省略） */
   @Param subtitle: ResourceStr | undefined = undefined;
-  /** 右侧动作列表（顺序即显示顺序；sm 超 2 个 / md 超 3 个的尾部动作收进「更多」） */
+  /** 右侧动作列表（顺序即显示顺序；超出的尾部动作按阶段收进「更多」，见类头三阶段表） */
   @Param actions: WGTitleAction[] = [];
   /** 是否显示返回键（根页面不显示） */
   @Param showBack: boolean = false;
@@ -77,28 +80,65 @@ export struct WGTitleBar {
   @Local backHovered: boolean = false;
   @Local moreHovered: boolean = false;
 
-  /** 窄屏（xs/sm：手机竖屏等）——纯图标形态 */
-  private isCompact(): boolean {
-    return this.bp.widthBp === WidthBreakpoint.WIDTH_XS || this.bp.widthBp === WidthBreakpoint.WIDTH_SM;
+  /** 宽屏（lg/xl：平板/PC，≥840vp）——空间足够，按钮升级「图标+文本」 */
+  private isLabeled(): boolean {
+    return this.bp.widthBp === WidthBreakpoint.WIDTH_LG || this.bp.widthBp === WidthBreakpoint.WIDTH_XL;
   }
 
-  /** 中档（md：手机横屏/折叠展开）——只展开前 3 个带文字 */
+  /** 中档（md：手机横屏/折叠展开）——图标按钮按宽度动态放出 */
   private isMedium(): boolean {
     return this.bp.widthBp === WidthBreakpoint.WIDTH_MD;
   }
 
   /**
-   * 当前档位最多直接展开的动作数（超出收进「更多」四点菜单）：
-   * sm/xs 手机竖屏 2 个（保证标题区宽度，按钮不挤压标题）、md 3 个、lg/xl 全部。
+   * 标题+留白的固定占用（vp）：左右 padding 16 + 标题左距 8 + 标题保底 120，
+   * 有返回键时再加返回键 40 + 间距 4。
+   */
+  private reservedWidth(): number {
+    return 16 + 8 + 120 + (this.showBack ? 44 : 0);
+  }
+
+  /** 动作区可用宽度（vp）；widthVp 未挂接时为 0，调用方需兜底 */
+  private availForActions(): number {
+    return this.bp.widthVp - this.reservedWidth();
+  }
+
+  /** 动作按钮宽度常量：40 热区 + 4 间距（vp） */
+  private static readonly ICON_ITEM: number = 44;
+  /** 「更多」按钮预留：40 热区 + 4 间距（vp） */
+  private static readonly MORE_RESERVE: number = 48;
+  /** 默认三按钮态（2 图标 + 菜单）所需最小宽度（vp） */
+  private static readonly DEFAULT_TRIO_MIN: number = 136;
+
+  /**
+   * 当前阶段最多直接展开的动作数（超出收进「更多」四点菜单）：
+   * - lg/xl：全部（带文本）；
+   * - md：按窗口宽度动态放出纯图标（为「更多」按钮留位），全放得下则无菜单；
+   * - sm：默认 2 个（刷新/设置 + 菜单，恒三按钮态）；
+   * - 最窄（连默认三按钮都放不下）：0 个——全部进菜单。
    */
   private maxVisibleActions(): number {
-    if (this.isCompact()) {
-      return 2;
+    const total: number = this.actions.length;
+    if (this.isLabeled()) {
+      return total;
     }
     if (this.isMedium()) {
-      return 3;
+      const width: number = this.bp.widthVp;
+      if (width <= 0) {
+        // 断点未挂接/宽度未知：回落全展开，避免菜单里堆满常用操作
+        return total;
+      }
+      const fit: number = Math.floor((this.availForActions() - WGTitleBar.MORE_RESERVE) / WGTitleBar.ICON_ITEM);
+      if (fit >= total) {
+        return total;
+      }
+      return Math.max(fit, 0);
     }
-    return this.actions.length;
+    // sm/xs
+    if (this.availForActions() >= WGTitleBar.DEFAULT_TRIO_MIN) {
+      return 2;
+    }
+    return 0;
   }
 
   /** 当前档位应直接展开的动作（超出上限的尾部动作进「更多」） */
@@ -190,8 +230,8 @@ export struct WGTitleBar {
       // 动作区：随断点切换 图标 / 图标+文字 / 溢出收纳
       Row({ space: 4 }) {
         ForEach(this.visibleActions(), (a: WGTitleAction) => {
-          if (this.isCompact()) {
-            // 窄屏：40vp 方形热区纯图标
+          if (!this.isLabeled()) {
+            // 最短/默认/变大阶段：40vp 方形热区纯图标
             Row() {
               SymbolGlyph(a.icon)
                 .fontSize(24)
@@ -209,7 +249,7 @@ export struct WGTitleBar {
               a.action();
             })
           } else {
-            // 宽屏：图标+文字标签（图标恒 24vp，文字 12fp ≥8vp 合规）
+            // 空间足够（lg/xl）：图标+文本标签（图标恒 24vp，文字 12fp ≥8vp 合规）
             Row({ space: 6 }) {
               SymbolGlyph(a.icon)
                 .fontSize(24)
