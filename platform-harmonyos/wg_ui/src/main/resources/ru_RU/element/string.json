@@ -5,6 +5,10 @@
       "value": "page from package"
     },
     {
+      "name": "app_name",
+      "value": "WG-VPN"
+    },
+    {
       "name": "sub_title",
       "value": "VPN-сервис на базе протокола WireGuard"
     },
