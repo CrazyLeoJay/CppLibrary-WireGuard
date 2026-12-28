@@ -13,5 +13,7 @@ export * from './src/main/ets/custom/WGCustomGate';
 
 export { AppStrings } from './src/main/ets/utils/AppStrings';
 
+export { FestivalBannerState, FestivalKind, festivalBannerState, festivalDayKey, matchFestival, restoreFestivalPreview } from './src/main/ets/utils/FestivalUtil';
+
 export { AppLanguage, applyAppLanguage, applyFollowSystemLanguage, syncFollowSystemLanguageOnLaunch, systemLangToAppPref } from './src/main/ets/utils/AppLanguage';
 

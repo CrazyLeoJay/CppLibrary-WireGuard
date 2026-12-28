@@ -39,6 +39,8 @@ const KEYS: Record<string, preferences.ValueType> = {
   'review_connect_streak': 0 as preferences.ValueType, // 评论引导：连接成功累计（3次一展示）
   'review_last_show_day': '' as preferences.ValueType, // 评论引导：上次展示日（每天最多一次）
   'language_follow_system': true as preferences.ValueType, // 语言跟随系统（默认真；点具体语言后置假固化）
+  'festival_greeting_dismissed_day': '' as preferences.ValueType, // 节日祝福：当天关闭日（当天不再显示）
+  'festival_banner_preview': false as preferences.ValueType, // 节日横幅 debug 预览开关（仅 debug 构建生效）
 };
 
 /**
@@ -228,6 +230,38 @@ class WGSettingsPrefsImpl {
       return;
     }
     this.prefs.putSync('review_last_show_day', value);
+    this.prefs.flushSync();
+  }
+
+  /** 节日祝福：上次关闭日期（本地时区 YYYY-M-D，''=从未），当天不再显示 */
+  getFestivalGreetingDismissedDay(): string {
+    if (!this.prefs) {
+      return '';
+    }
+    return this.prefs.getSync('festival_greeting_dismissed_day', '') as string;
+  }
+
+  setFestivalGreetingDismissedDay(value: string): void {
+    if (!this.prefs) {
+      return;
+    }
+    this.prefs.putSync('festival_greeting_dismissed_day', value);
+    this.prefs.flushSync();
+  }
+
+  /** 节日横幅 debug 预览开关（默认关闭；仅 debug 构建生效，release 读到也不使用） */
+  getFestivalBannerPreview(): boolean {
+    if (!this.prefs) {
+      return false;
+    }
+    return this.prefs.getSync('festival_banner_preview', false) as boolean;
+  }
+
+  setFestivalBannerPreview(value: boolean): void {
+    if (!this.prefs) {
+      return;
+    }
+    this.prefs.putSync('festival_banner_preview', value);
     this.prefs.flushSync();
   }
 }

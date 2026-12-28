@@ -13,11 +13,12 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { LLog, AppFilterMode, networkResidueState, netProbeState } from 'wg_tunnel';
+import { LLog, AppFilterMode, networkResidueState, netProbeState, WGSettingsPrefs } from 'wg_tunnel';
 import WGSettingViewModel from '../view_model/WGOfMeViewModel';
 import { ShareConfigPreviewSheet } from './ShareConfigView';
 import { cardMaterial, dialogMaterial, supportsImmersiveMaterial } from '../ui/WGImmersiveMaterial';
 import { AppStrings } from '../utils/AppStrings';
+import { clearFestivalDismissals, festivalBannerState } from '../utils/FestivalUtil';
 import { AppLanguage, applyAppLanguage, applyFollowSystemLanguage } from '../utils/AppLanguage';
 import { i18n } from '@kit.LocalizationKit';
 import { BusinessError } from '@kit.BasicServicesKit';
@@ -687,6 +688,63 @@ struct WGSettingView {
           // sheet 容器透明化：让内容根的沉浸材质折射蒙层下的设置页（API26+），
           // 材质在背景色之下，容器留底会盖住折射；API<26 由内容自身透明回落此底色
           backgroundColor: Color.Transparent,
+        })
+
+        // 节日横幅预览：无视日期强制显示主页的元旦/春节祝福横幅（debug 辅助，release 不生效）
+        Divider()
+          .color($r('app.color.wg_divider_color'))
+          .strokeWidth(1)
+
+        Row() {
+          Column({ space: '2vp' }) {
+            Text($r('app.string.setting_debug_festival_title'))
+              .fontSize('16fp')
+            Text($r('app.string.setting_debug_festival_desc'))
+              .fontSize('12fp')
+              .fontColor($r('sys.color.font_tertiary'))
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+
+          Blank()
+          Toggle({ type: ToggleType.Switch, isOn: festivalBannerState.preview })
+            .selectedColor($r('app.color.wg_theme_primary'))
+            // 点击统一由整行onClick处理（防双触发）
+            .hitTestBehavior(HitTestMode.None)
+        }
+        .width('100%')
+        .onClick(() => {
+          const next = !festivalBannerState.preview;
+          festivalBannerState.preview = next;
+          WGSettingsPrefs.setFestivalBannerPreview(next);
+        })
+
+        // 清除节日横幅关闭记录：清掉「当天不再显示」持久化与会话内隐藏，
+        // 横幅恢复显示（验证真实节日路径用，debug 辅助）
+        Divider()
+          .color($r('app.color.wg_divider_color'))
+          .strokeWidth(1)
+
+        Row() {
+          Column({ space: '2vp' }) {
+            Text($r('app.string.setting_debug_festival_clear_title'))
+              .fontSize('16fp')
+            Text($r('app.string.setting_debug_festival_clear_desc'))
+              .fontSize('12fp')
+              .fontColor($r('sys.color.font_tertiary'))
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+
+          Blank()
+          SymbolGlyph($r('sys.symbol.chevron_right'))
+        }
+        .width('100%')
+        .onClick(() => {
+          clearFestivalDismissals();
+          this.getUIContext().getPromptAction().showToast({
+            message: AppStrings.s('setting_debug_festival_cleared'),
+          });
         })
 
         Divider()

@@ -26,6 +26,8 @@ import { WGTitleAction, WGTitleBar } from '../ui/WGTitleBar';
 import { ReviewGuide } from '../model/ReviewGuideManager';
 import { common } from '@kit.AbilityKit';
 import { AppStrings } from '../utils/AppStrings';
+import BuildProfile from '../../../../BuildProfile';
+import { FestivalKind, festivalBannerState, festivalDayKey, matchFestival } from '../utils/FestivalUtil';
 
 const TAG = "WG主页";
 
@@ -132,8 +134,17 @@ export struct WGMainViewNavDest {
   @Local vm: WGMainViewModel = this.previewVM;
   // 好评引导：监听全局VPN状态phase的连接成功沿（AppStorageV2单例经@Local接入@Monitor）
   @Local vpnStatus: VpnRunStatusState = vpnRunStatusState;
+  // 节日祝福：当天命中的真实节日（进页时定一次）+ 当前语言的两条文案
+  // （会话内隐藏状态在 festivalBannerState 单例，debug 清除按钮能跨页复位）
+  @Local todayFestival: FestivalKind | null = null;
+  @Local festivalTextNewYear: string = '';
+  @Local festivalTextSpring: string = '';
   private mainPageVisible: boolean = true;
   private reviewAskTimer?: number;
+
+  aboutToAppear(): void {
+    this.refreshFestival();
+  }
 
   aboutToDisappear(): void {
     if (this.reviewAskTimer != undefined) {
@@ -191,6 +202,81 @@ export struct WGMainViewNavDest {
     }, 3000);
   }
 
+  /**
+   * 节日祝福：判定当天节日并取当前语言的文案。
+   * 进页与设置页返回（onShown）时刷新——语言切换后文案跟随。
+   */
+  private refreshFestival(): void {
+    const now = new Date();
+    this.todayFestival = matchFestival(now);
+    this.festivalTextNewYear = AppStrings.f('festival_new_year', `${now.getFullYear()}`);
+    this.festivalTextSpring = AppStrings.s('festival_spring');
+  }
+
+  /** 某条节日横幅是否显示：当天真实节日（今天没点过×）或 debug 预览开关打开 */
+  private festivalVisible(kind: FestivalKind): boolean {
+    const hidden = kind === 'new_year' ? festivalBannerState.hiddenNewYear : festivalBannerState.hiddenSpring;
+    if (hidden) {
+      return false;
+    }
+    if (this.todayFestival === kind
+      && WGSettingsPrefs.getFestivalGreetingDismissedDay() !== festivalDayKey(new Date())) {
+      return true;
+    }
+    // debug 预览：无视日期强制展示（release 构建恒不生效）
+    return BuildProfile.DEBUG && festivalBannerState.preview;
+  }
+
+  /** 点×关闭：本会话内不再显示；真实节日当天的关闭才记账（预览关闭不影响真实展示） */
+  private dismissFestival(kind: FestivalKind): void {
+    if (kind === 'new_year') {
+      festivalBannerState.hiddenNewYear = true;
+    } else {
+      festivalBannerState.hiddenSpring = true;
+    }
+    if (this.todayFestival === kind) {
+      WGSettingsPrefs.setFestivalGreetingDismissedDay(festivalDayKey(new Date()));
+    }
+  }
+
+  /**
+   * 节日祝福横幅：标题栏下方、内容区上方。元旦/春节当天各显示一条祝福语；
+   * debug 预览开关打开时无视日期同时展示两条（一次看全文案与样式）。
+   */
+  @LocalBuilder
+  buildFestivalGreeting() {
+    if (this.festivalVisible('new_year')) {
+      this.festivalBannerItem(this.festivalTextNewYear, 'new_year')
+    }
+    if (this.festivalVisible('spring')) {
+      this.festivalBannerItem(this.festivalTextSpring, 'spring')
+    }
+  }
+
+  @LocalBuilder
+  festivalBannerItem(text: string, kind: FestivalKind) {
+    Row({ space: 8 }) {
+      SymbolGlyph($r('sys.symbol.firework'))
+        .fontSize(14)
+        .fontColor([$r('app.color.wg_festival_banner_text')])
+      Text(text)
+        .fontSize(13)
+        .fontColor($r('app.color.wg_festival_banner_text'))
+        .textAlign(TextAlign.Start)
+        .layoutWeight(1)
+      SymbolGlyph($r('sys.symbol.xmark'))
+        .fontSize(13)
+        .fontColor([$r('app.color.wg_festival_banner_text')])
+        .onClick(() => {
+          this.dismissFestival(kind)
+        })
+    }
+    .width('100%')
+    .alignItems(VerticalAlign.Center)
+    .padding({ left: 16, right: 16, top: 7, bottom: 7 })
+    .backgroundColor($r('app.color.wg_festival_banner_bg'))
+  }
+
   build() {
     NavDestination() {
       // 全自适应标题栏（手机/平板/PC）：系统标题栏关闭，右侧按钮随窗口断点
@@ -202,6 +288,8 @@ export struct WGMainViewNavDest {
           actions: this.buildTitleActions(),
           showBack: false
         })
+        // 节日祝福：标题栏下方、内容区（含运行状态条）上方
+        this.buildFestivalGreeting()
         WGMainView({ vm: this.vm }).layoutWeight(1)
       }
       .width('100%')
@@ -217,6 +305,8 @@ export struct WGMainViewNavDest {
     // 主页可见性：系统评论弹窗只在主页前台时拉起（被压栈期间 phase 沿到达也不打扰）
     .onShown(() => {
       this.mainPageVisible = true;
+      // 设置页返回时刷新节日祝福（预览开关可能变了，语言也可能切换过）
+      this.refreshFestival();
     })
     .onHidden(() => {
       this.mainPageVisible = false;

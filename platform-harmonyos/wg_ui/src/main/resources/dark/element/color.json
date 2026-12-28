@@ -171,6 +171,14 @@
     {
       "name": "wg_titlebar_hover_bg",
       "value": "#1AFFFFFF"
+    },
+    {
+      "name": "wg_festival_banner_bg",
+      "value": "#24FFC53A"
+    },
+    {
+      "name": "wg_festival_banner_text",
+      "value": "#FFB74D"
     }
   ]
 }

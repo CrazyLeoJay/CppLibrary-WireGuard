@@ -803,6 +803,34 @@
     {
       "name": "common_more",
       "value": "Ещё"
+    },
+    {
+      "name": "festival_new_year",
+      "value": "С Новым %1$s годом! Будем двигаться вперёд вместе."
+    },
+    {
+      "name": "festival_spring",
+      "value": "С Праздником Весны! Спасибо за поддержку в прошедшем году."
+    },
+    {
+      "name": "setting_debug_festival_title",
+      "value": "Показать праздничный баннер"
+    },
+    {
+      "name": "setting_debug_festival_desc",
+      "value": "Предпросмотр баннеров на Новый год и Праздник Весны на главной странице, без привязки к дате (только отладочные сборки)"
+    },
+    {
+      "name": "setting_debug_festival_clear_title",
+      "value": "Сброс закрытий праздничного баннера"
+    },
+    {
+      "name": "setting_debug_festival_clear_desc",
+      "value": "Очищает запись «не показывать сегодня» и скрытия в сессии; баннеры появятся снова"
+    },
+    {
+      "name": "setting_debug_festival_cleared",
+      "value": "Очищено — баннеры появятся снова"
     }
   ]
 }

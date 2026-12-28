@@ -34,6 +34,7 @@ import {
   dispatchAppDestroy,
   dispatchAppForeground,
   dispatchMainWindowReady,
+  restoreFestivalPreview,
   setChannelPaidEnabled,
   syncFollowSystemLanguageOnLaunch,
 } from 'wg_ui';
@@ -86,6 +87,9 @@ export default class EntryAbility extends UIAbility {
 
     // 连通性探针（独立服务，不依附VPN进程）：按持久化的开关恢复，上次是开的则自动启动
     netProbeService.restore();
+
+    // 节日横幅 debug 预览开关：按持久化恢复（仅 debug 构建生效，release 读到也不使用）
+    restoreFestivalPreview();
 
     // 定制功能装配（付费隔离点）：悬浮球/卡片同步等经 wg_ui 通用注册表分发，
     // 渠道开关：free target 资源覆盖 paid_features_enabled=false（免费包付费功能全停）

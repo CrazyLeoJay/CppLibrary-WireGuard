@@ -803,6 +803,34 @@
     {
       "name": "common_more",
       "value": "More"
+    },
+    {
+      "name": "festival_new_year",
+      "value": "Happy New Year %1$s! Let's keep moving forward together."
+    },
+    {
+      "name": "festival_spring",
+      "value": "Happy Spring Festival! Thank you for your support over the past year."
+    },
+    {
+      "name": "setting_debug_festival_title",
+      "value": "Show festival banner"
+    },
+    {
+      "name": "setting_debug_festival_desc",
+      "value": "Preview the New Year and Spring Festival banners on the main page, regardless of date (debug builds only)"
+    },
+    {
+      "name": "setting_debug_festival_clear_title",
+      "value": "Clear festival banner dismissals"
+    },
+    {
+      "name": "setting_debug_festival_clear_desc",
+      "value": "Clear the dismissed-today record and session hides; banners show again"
+    },
+    {
+      "name": "setting_debug_festival_cleared",
+      "value": "Cleared — banners will show again"
     }
   ]
 }
