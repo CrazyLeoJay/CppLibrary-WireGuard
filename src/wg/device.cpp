@@ -994,6 +994,16 @@ namespace WireGuard {
             return;
         }
 
+        // 解析解密后数据包的 src/dst，与 consumeTunData 的 Tun接收 日志同款打印
+        try {
+            const auto ph = Tools::readPacketEndpoint(result.data(), result.size());
+            Logs::print_space([&]() {
+                LOG_SOCKET("隧道接收 : %{public}s len: %{public}zu", ph.toIpLog().c_str(), result.size());
+            });
+        } catch (const std::exception &e) {
+            LOG_WARN("解析解密包端点失败：%{public}s", e.what());
+        }
+
         // 根据IP头部提取真实数据长度（去掉加密时添加的零填充）
         size_t actualLen = result.size();
         if (result.size() >= 4) {
