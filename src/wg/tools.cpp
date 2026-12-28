@@ -137,6 +137,8 @@ namespace WireGuard {
          * 1. 根据第一个字节的高 4 位判断 IP 版本
          * 2. IPv4：从头部提取源 IP（偏移 12）和目的 IP（偏移 16）
          * 3. IPv6：从头部提取源 IP（偏移 8）和目的 IP（偏移 24）
+         * 4. 传输层端口尽力解析：IPv4 按 IHL 头长、IPv6 按固定 40 字节头后紧跟 TCP/UDP 才解析，
+         *    其他协议（如 ICMP）、带扩展头/非首分片的 IPv6、头被截断的包不解析，端口保持 0
          *
          * @param p 数据包指针
          * @param len 数据包长度
@@ -163,6 +165,13 @@ namespace WireGuard {
                 ph.dst.address.ip.ipv4 = dstIp;
                 ph.src.address.family = IPAddress::IPv4;
                 ph.dst.address.family = IPAddress::IPv4;
+                // TCP/UDP 源/目的端口紧跟 IPv4 头（按 IHL 实际头长定位）；length 已验证 ≤ len，越界读不可能
+                const size_t ihl = static_cast<size_t>(p[0] & 0x0F) * 4;
+                const uint8_t protocol = p[IPv4offsetProtocol];
+                if (ihl >= IPv4HeaderLen && length >= ihl + 4 && (protocol == TransProtoTcp || protocol == TransProtoUdp)) {
+                    ph.src.port = ntohs(*reinterpret_cast<const uint16_t *>(p + ihl));
+                    ph.dst.port = ntohs(*reinterpret_cast<const uint16_t *>(p + ihl + 2));
+                }
                 return ph;
             } else if (ver == 6) {
                 if (len < sizeof(IPv6Hdr)) {
@@ -179,6 +188,12 @@ namespace WireGuard {
                 std::memcpy(ph.dst.address.ip.ipv6, p + IPv6offsetDst, 16);
                 ph.src.address.family = IPAddress::IPv6;
                 ph.dst.address.family = IPAddress::IPv6;
+                // TCP/UDP 源/目的端口紧跟固定 40 字节 IPv6 头；带扩展头/非首分片的包不解析（保持 0）
+                const uint8_t nextHeader = p[IPv6offsetNextHeader];
+                if (length >= 4 && (nextHeader == TransProtoTcp || nextHeader == TransProtoUdp)) {
+                    ph.src.port = ntohs(*reinterpret_cast<const uint16_t *>(p + sizeof(IPv6Hdr)));
+                    ph.dst.port = ntohs(*reinterpret_cast<const uint16_t *>(p + sizeof(IPv6Hdr) + 2));
+                }
                 return ph;
             } else {
                 throw WGException("未知IP协议包 Ipv%d", ver);

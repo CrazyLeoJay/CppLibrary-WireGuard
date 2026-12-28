@@ -69,6 +69,10 @@ namespace WireGuard {
             result.append("from src (ipv6):");
             result.append(Tools::ipv6_to_string(src.address.ip.ipv6));
         }
+        // 端口解析不到（非TCP/UDP、扩展头、分片、截断）时为0，不拼端口避免误导
+        if (src.port != 0) {
+            result.append(":").append(std::to_string(src.port));
+        }
         result.append("\t");
         if (dst.address.family == IPAddress::IPv4) {
             result.append("to   dst (ipv4):");
@@ -76,6 +80,9 @@ namespace WireGuard {
         } else {
             result.append("to   dst (ipv6):");
             result.append(Tools::ipv6_to_string(dst.address.ip.ipv6));
+        }
+        if (dst.port != 0) {
+            result.append(":").append(std::to_string(dst.port));
         }
         return result;
     }
