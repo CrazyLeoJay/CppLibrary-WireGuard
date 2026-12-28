@@ -84,6 +84,16 @@ namespace WireGuard {
              * @return 是否可以发送数据
              */
             virtual bool canSendData() = 0;
+
+            /**
+             * 清零密钥材料时同步复位握手状态机（官方 zero_key_material 的 wg_noise_handshake_clear，
+             * timers.c:122-132）。复位后 canSendData()==false，下一次握手由 encodeHandshakeInitiation
+             * 从头构建（每次生成全新临时密钥，不依赖旧状态）
+             */
+            void resetHandshakeState() const {
+                std::lock_guard<std::mutex> lock(_noiseMutex);
+                state = none;
+            }
         };
 
         /**

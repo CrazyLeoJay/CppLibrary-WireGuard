@@ -91,8 +91,6 @@ namespace WireGuard {
         mutable std::atomic<int> _consecutiveSendFailures{0};
         /** 连续发送失败上报阈值 */
         static constexpr int SEND_FAILURE_REPORT_THRESHOLD = 3;
-        /** 各Peer最后一次判死处置（重新握手）时间（仅心跳线程访问，无锁） */
-        std::unordered_map<size_t, TimePoint> _staleReportTimes{};
         // =============== 域名端点重解析任务 ===============
         // DNS 是阻塞调用（网络不通时可达数秒），不能在收包线程（持有索引锁）或
         // 心跳线程（负责握手/心跳）里进行，由独立线程执行
@@ -260,16 +258,12 @@ namespace WireGuard {
         void noteSendFailure(const std::exception &e) const;
 
         /**
-         * 握手失联判死（握手维护统一到C层的最终裁决，替代宿主层握手超时检查）：
-         * Peer 2分钟无任何入站（isActive()==false）且外发活跃（近期有握手/数据/心跳发出）
-         * → 判定隧道失联，在原socket上重新握手（裁决逻辑见 tools/peer_stale.h）。
-         * 不换socket、不拆VPN、不上报SOCKET_ERROR：本端端口保持稳定，对端可凭原端点
-         * 被动发起握手。外发不活跃（keepalive=0的空闲隧道）不武装，避免误判。
-         * 同一Peer处置节流120s。
-         *
-         * 由心跳线程每轮对每个Peer调用
+         * 官方握手维护定时器轮询（内核 drivers/net/wireguard/timers.c 五定时器的轮询等价，
+         * 规则见 tools/peer_stale.h）：15s 无回包重握手 / 握手重传与放弃 / 被动心跳 /
+         * 540s 密钥清零。由心跳线程每轮对每个 Peer 调用；副作用（发握手/清密钥/发心跳）
+         * 在本方法内执行。不换 socket、不拆 VPN：本端端口保持稳定，对端可凭原端点被动连入
          */
-        void checkPeerStale(const std::shared_ptr<Peer> &peer);
+        void applyOfficialTimers(const std::shared_ptr<Peer> &peer);
 
         // ===== 域名端点重解析（核心自愈，见 tools/peer_domain.h） =====
 
@@ -409,7 +403,13 @@ namespace WireGuard {
         void indexMapClear();
 
     private: // 协议相关主动操作
-        void sendInitiation(const std::shared_ptr<Peer> &peer, const bool &force = false);
+        /**
+         * 发起握手
+         * @param force true 绕过 REKEY_TIMEOUT 限频立即发送（cookie 应答/宿主强制）
+         * @param isRetry true 表示官方重传触发（不清尝试计数）；默认 false 按官方
+         *                send_queued_handshake_initiation(!is_retry) 语义清零尝试计数
+         */
+        void sendInitiation(const std::shared_ptr<Peer> &peer, const bool &force = false, const bool &isRetry = false);
 
         /**
          * cookie挑战
@@ -448,11 +448,20 @@ namespace WireGuard {
          */
         void encryptPacketAndSendSocket(const std::shared_ptr<Peer> &peer, const uint8_t *data, size_t len) const;
 
+        /**
+         * 官方心跳发送（内核 send.c wg_packet_send_keepalive + staged 发送门 + keep_key_fresh）：
+         * 无会话/发送失效/会话龄超 REJECT_AFTER_TIME(180s) → 不发心跳直接重握手；
+         * 否则发心跳，发起方会话龄超 REKEY_AFTER_TIME(120s) 或计数超限 → 发出后重握手。
+         * keepalive>0 的空闲隧道在服务端重启后靠这条自动重连——官方 Android 客户端同款机制
+         */
+        void sendKeepaliveGuarded(const std::shared_ptr<Peer> &peer);
+
     private: // 主动操作：发送数据包、发起握手等
         /**
          * 发送 peer 等待的数据包
+         * @return 是否发出过至少一个包（握手完成确认心跳据此决定是否补发空包）
          */
-        void sendStagedPackets(const std::shared_ptr<Peer> &peer) const;
+        bool sendStagedPackets(const std::shared_ptr<Peer> &peer) const;
 
         /**
          * 缓存要发送的数据，并且让peer重新握手

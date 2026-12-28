@@ -235,14 +235,34 @@ namespace WireGuard {
         /**
          * @brief 检查是否需要重新握手
          *
-         * 触发条件（满足任一即需要）：
+         * 官方语义（send.c keep_key_fresh + wg_packet_send_staged_packets 发送门）：
          *   1. 发送密钥无效
-         *   2. 已发送消息数 >= REKEY_AFTER_MESSAGES（默认约 2^20 条）
-         *   3. 发送密钥超过 REKEY_AFTER_TIME（默认 120 秒）
+         *   2. 已发送消息数 >= REKEY_AFTER_MESSAGES
+         *   3. 本端是发起方且会话龄超过 REKEY_AFTER_TIME（120 秒；响应方不按 120s 重握手）
+         *   4. 会话龄超过 REJECT_AFTER_TIME（180 秒）：任何角色都拒绝再用（官方 out_invalid）
          *
          * @throw 需要重新握手，没有抛出则不需要
          */
         void needsReKey() const;
+
+        /**
+         * @brief 发送密钥已使用的时长（纳秒）
+         */
+        uint64_t sendingAgeNs() const;
+
+        /**
+         * @brief 发送方向是否已被官方 REJECT_AFTER_TIME（180s）拒绝
+         *
+         * 内核 send.c wg_packet_send_staged_packets 的 out_invalid 分支：会话超期
+         * 不再用于发送任何包（数据/心跳），直接转重握手
+         */
+        bool sendingRejectAfterExpired() const;
+
+        /**
+         * @brief 官方 keep_key_fresh 条件（send.c:130-143）：
+         * 发送计数超 REKEY_AFTER_MESSAGES，或本端是发起方且会话龄超 REKEY_AFTER_TIME
+         */
+        bool sendingRekeyAfterDue() const;
 
         /**
          * @brief 检查密钥对是否已完全过期

@@ -295,60 +295,77 @@ namespace WireGuard {
                     continue;
                 }
 
-                // 握手失联判死（握手维护统一到C层）：外发活跃但2分钟无任何入站 → 在原socket上
-                // 重新握手（不换socket、不拆VPN，端口保持稳定）。
-                // 放在循环最前：握手从未成功的场景（isCanSendData()==false分支）也要覆盖
-                checkPeerStale(peer);
+                // 官方定时器轮询（内核 timers.c 五定时器的轮询等价，规则见 tools/peer_stale.h）：
+                // 15s 无回包重握手、握手重传与放弃、被动心跳、540s 密钥清零，统一在这里裁决。
+                // 不换socket、不拆VPN：端口保持稳定，对端可凭原端点被动连入
+                applyOfficialTimers(peer);
 
                 // 域名端点自愈：握手连续失联 / 握手包来源与端点不一致 → 重解析（见 tools/peer_domain.h）
                 scheduleDomainResolve(peer);
 
-                if (!peer->isCanSendData()) {
-                            // 如果还没准备好，但触发了心跳，那就发送握手，而不是心跳包
-                            LOG_DEBUG(
-                                "发现有Peer还未准备好，则发起握手 当前 iAmInitiator=%{public}s",
-                                peer->getIAmInitiator() ? "发起者" : "接收者"
+                if (!peer->isCanSendData() && peer->hasNoSessionKeypair()) {
+                    // 完全没有会话密钥（从未连接/官方 540s 清零后）：沿用既有行为每轮补发握手，
+                    // 保证初始连接的及时性（端点稍后才可知、首发失败等场景不用等持久心跳窗口）。
+                    // 注意与官方重传放弃的分工：有旧密钥的陈旧会话（重握手在途）不走这里，
+                    // 由重传/放弃/keep_key_fresh 机器接管，放弃语义得以保留
+                    try {
+                        sendInitiation(peer);
+                        peer->updateHeartbeatPacketSendTime();
+                    } catch (const std::exception &e) {
+                        // 一般是创建的太频繁，这里等2秒再循环 或者直接调用握手
+                        LOG_WARN(
+                            "发送握手初始化失败 peerIndex=%{public}zu err=%{public}s，2秒后重试",
+                            peer->getIndex(),
+                            e.what()
+                        );
+                    }
+                    nextSleepDuration = std::chrono::seconds(2);
+                    continue;
+                }
+
+                // 官方 device up 行为（device.c:54-58）：启动后给每个 Peer 发一次心跳；无会话时
+                // 这次心跳在发送门（无会话/180s）处转为握手发起——keepalive=0 的隧道也靠它立即连接
+                if (peer->consumeInitialProbe()) {
+                    try {
+                        sendKeepaliveGuarded(peer);
+                    } catch (const std::exception &e) {
+                        LOG_WARN("启动心跳探测失败 peerIndex=%{public}zu err=%{public}s，等待后续触发重试",
+                                 peer->getIndex(), e.what());
+                    }
+                }
+
+                // 判断发送心跳包还需要等待的时间
+                auto waitTime = peer->heartbeatPacketSendWaitTime();
+
+                if (waitTime == std::chrono::milliseconds(0)) {
+                    if (peer->canSendHeartbeatPacket()) {
+                        // 持久心跳：发送门(无会话/180s拒发→重握手) + keep_key_fresh(发起方120s→重握手)
+                        try {
+                            sendKeepaliveGuarded(peer);
+                            peer->updateHeartbeatPacketSendTime();
+                            // 成功后计算下一次时间
+                            const auto keep = std::chrono::seconds(peer->getKeepaliveInterval());
+                            const auto keep_ms = std::chrono::duration_cast<std::chrono::milliseconds>(keep);
+                            nextSleepDuration = std::min(nextSleepDuration, keep_ms);
+                        } catch (const std::exception &e) {
+                            // 如果发送发生异常，就设置一个小的等待时间，再次尝试
+                            LOG_WARN(
+                                "心跳发送数据包失败 peerIndex=%{public}zu err=%{public}s，1秒后重试",
+                                peer->getIndex(),
+                                e.what()
                             );
-                            try {
-                                sendInitiation(peer);
-                                peer->updateHeartbeatPacketSendTime();
-                            } catch (const std::exception &e) {
-                                // 一般是创建的太频繁，这里等2秒再循环 或者直接调用握手
-                                LOG_WARN(
-                                    "发送握手初始化失败 peerIndex=%{public}zu err=%{public}s，2秒后重试",
-                                    peer->getIndex(),
-                                    e.what()
-                                );
-                            }
-                            nextSleepDuration = std::chrono::seconds(2);
-                            continue;
+                            nextSleepDuration = std::chrono::seconds(1);
                         }
-
-                        // 判断发送心跳包还需要等待的时间
-                        auto waitTime = peer->heartbeatPacketSendWaitTime();
-
-                        if (waitTime == std::chrono::milliseconds(0)) {
-                            if (peer->canSendHeartbeatPacket()) {
-                                // 发送心跳包需要判断段是否需要发送，如果间隔时间为0，则只需要判断握手即可
-                                try {
-                                    encryptPacketAndSendSocket(peer, nullptr, 0); // 发送心跳包
-                                    peer->updateHeartbeatPacketSendTime();
-                                    // 成功后计算下一次时间
-                                    const auto keep = std::chrono::seconds(peer->getKeepaliveInterval());
-                                    const auto keep_ms = std::chrono::duration_cast<std::chrono::milliseconds>(keep);
-                                    nextSleepDuration = std::min(nextSleepDuration, keep_ms);
-                                } catch (const std::exception &e) {
-                                    // 如果发送发生异常，就设置一个小的等待时间，再次尝试
-                                    LOG_WARN(
-                                        "心跳发送数据包失败 peerIndex=%{public}zu err=%{public}s，1秒后重试",
-                                        peer->getIndex(),
-                                        e.what()
-                                    );
-                                    nextSleepDuration = std::chrono::seconds(1);
-                                }
-                            }
+                    }
                 } else {
                     nextSleepDuration = std::min(nextSleepDuration, waitTime);
+                }
+
+                // 官方定时器到期推进：睡眠不超过最近的到期时刻（15s 规则/重传节奏贴近内核精度）
+                const auto timerWait = peer->nextTimerWait();
+                if (timerWait >= std::chrono::milliseconds(0)) {
+                    nextSleepDuration = std::min(nextSleepDuration,
+                                                 std::max(timerWait, std::chrono::milliseconds(1)));
                 }
             }
 
@@ -749,6 +766,8 @@ namespace WireGuard {
         if (currentPeer->hasDomain()) {
             currentPeer->noteHandshakeSucceeded();
         }
+        // 官方 any_authenticated_packet_received（timers.c:176-179）：清 15s 新握手定时器
+        currentPeer->onAnyAuthenticatedReceived();
 
         // 记录客户端索引（需要转换为本地字节序）
         _receiverIndexPeers[ntohl(msg->senderIndex)] = currentPeer;
@@ -773,6 +792,8 @@ namespace WireGuard {
             }
             // 发送数据流日志
             printStreamLog(currentPeer, MessageType::HANDSHAKE_RESPONSE, StreamLog::SEND, sizeof(response));
+            // 官方 any_authenticated_packet_sent（timers.c:168-171）：清被动心跳
+            currentPeer->onKeepaliveSent();
             // 发送等待的数据包
             // 服务端在被攻击或者解密失败时，会等待客户端重新握手，或者cookie访问后，继续服务，所以也是有积压的数据的。
             sendStagedPackets(currentPeer);
@@ -795,15 +816,21 @@ namespace WireGuard {
         auto *msg = reinterpret_cast<const MessageResponse *>(data);
         // 需要判断是否需要cookie验证
 
-        std::lock_guard<std::mutex> guard(_indexMutex);
-
-        // 根据 receiver_index 查找发起方 Peer（需要转换为本地字节序）
-        const uint32_t receiverIndex = ntohl(msg->receiverIndex);
-        if (_receiverIndexPeers.find(receiverIndex) == _receiverIndexPeers.end()) {
-            throw WGException("未找到远端Peer");
+        // 【死锁修复】_indexMutex 只保护索引表查找与登记，后续处理（含握手确认心跳，
+        // encryptPacketAndSendSocket 内部会再次加 _indexMutex）必须在锁外：同线程对非递归
+        // mutex 双重加锁即自死锁（同 handleCookie 的修法）
+        std::shared_ptr<Peer> currentPeer;
+        uint32_t receiverIndex = 0;
+        {
+            std::lock_guard<std::mutex> guard(_indexMutex);
+            // 根据 receiver_index 查找发起方 Peer（需要转换为本地字节序）
+            receiverIndex = ntohl(msg->receiverIndex);
+            const auto it = _receiverIndexPeers.find(receiverIndex);
+            if (it == _receiverIndexPeers.end()) {
+                throw WGException("未找到远端Peer");
+            }
+            currentPeer = it->second; // 拷出 shared_ptr，锁外使用期间 Peer 存活
         }
-        // 获取到当前 peer
-        const auto currentPeer = _receiverIndexPeers[receiverIndex];
         currentPeer->addRxBytes(len);
         // 发送数据流日志
         printStreamLog(currentPeer, MessageType::HANDSHAKE_RESPONSE, StreamLog::RECEIVE, len);
@@ -822,6 +849,8 @@ namespace WireGuard {
             LOG_WARN("握手异常： %{public}s", e.what());
             return;
         }
+        // 官方 any_authenticated_packet_received（timers.c:176-179）：清 15s 新握手定时器
+        currentPeer->onAnyAuthenticatedReceived();
 
         // 握手校验通过之后才处理来源地址（原先在校验之前：未认证的包也能改写端点）
         adoptHandshakeSource(currentPeer, endpoint);
@@ -832,14 +861,24 @@ namespace WireGuard {
         // 开始会话
         const auto keypair = currentPeer->beginSession(true);
         if (keypair) {
-            // keypair 建立索引
-            _keypairIndexPeers[ntohl(msg->receiverIndex)] = keypair;
-            // 发送等待的数据包
-            sendStagedPackets(currentPeer);
+            {
+                // keypair 建立索引
+                std::lock_guard<std::mutex> guard(_indexMutex);
+                _keypairIndexPeers[receiverIndex] = keypair;
+            }
+            // 官方 handshake_complete（timers.c:192-198）：停重传、清尝试计数
+            currentPeer->onHandshakeComplete();
+            // 官方（receive.c:178-186）：发起方收到响应建立会话后，队列有包就发队列，
+            // 队列空则发一个心跳包作为新会话的即时确认（锁外发送，见函数头死锁说明）
+            if (!sendStagedPackets(currentPeer)) {
+                LOG_INFO("握手成功 队列为空，发送心跳包确认新会话");
+                try {
+                    encryptPacketAndSendSocket(currentPeer, nullptr, 0);
+                } catch (const std::exception &e) {
+                    LOG_WARN("握手确认心跳发送失败：%{public}s", e.what());
+                }
+            }
             LOG_INFO("握手成功 并存储密钥 remoteIndex=%{public}s", crypto::bin2Hex(msg->senderIndex).c_str());
-            // // 发送心跳包
-            // encryptPacketAndSendSocket(currentPeer, nullptr, 0);
-            // LOG_INFO("握手成功 发送心跳包");
         } else {
             LOG_WARN("握手异常：keypair 生成失败");
         }
@@ -873,6 +912,8 @@ namespace WireGuard {
         // 处理cookie消息，并且保存cookie到peer中，再次发送握手时，会携带cookie加密后的mac2
         // 由于解密时用到了握手时的mac1，所以只有发送了握手消息才能获取到正确cookie
         currentPeer->handleCookie(*msg);
+        // 官方 any_authenticated_packet_received（timers.c:176-179）：清 15s 新握手定时器
+        currentPeer->onAnyAuthenticatedReceived();
 
         // 然后重新发送握手请求
         // 不需要检查间隔，直接再次握手
@@ -893,6 +934,8 @@ namespace WireGuard {
         // 同线程对非递归mutex双重加锁会自死锁：读线程永久卡死、隧道静默死亡
         // （触发条件：密钥过期后收到残留数据包，长寿命会话重握手期间高概率出现）
         std::shared_ptr<Peer> rehandshakePeer;
+        std::shared_ptr<Peer> decryptedPeer; // 解密成功（认证通过）的 Peer：官方定时器钩子在锁外做
+        bool decryptedRealData = false; // 解出真实数据（非 keepalive）
         std::vector<uint8_t> result;
         {
             std::lock_guard<std::mutex> guard(_indexMutex);
@@ -918,13 +961,33 @@ namespace WireGuard {
                 // 锁外重握手（见函数头死锁说明）
                 rehandshakePeer = currentPeer;
             } else {
-                // 解密数据
-                result = kp.lock()->decrypt(msg, len);
+                // 解密数据（bool 重载区分认证失败与 keepalive：官方对认证失败按丢弃，不做任何钩子）
+                const auto kpLocked = kp.lock();
+                std::vector<uint8_t> plain;
+                if (kpLocked->decrypt(plain, msg->encryptedData, cipherLen, msg->counter)) {
+                    result = std::move(plain);
+                    decryptedPeer = currentPeer;
+                    decryptedRealData = !result.empty();
+                }
+            }
+        }
+        if (decryptedPeer) {
+            // 官方事件钩子（receive.c:201/353/365）：任何认证包清 15s 新握手定时器；真实数据另武装被动心跳
+            if (decryptedRealData) {
+                decryptedPeer->onRealDataReceived();
+            } else {
+                decryptedPeer->onAnyAuthenticatedReceived();
             }
         }
         if (rehandshakePeer != nullptr) {
             sendInitiation(rehandshakePeer); // 如果当前是接收端，这里便会转变角色变成发送端
             throw WGException("keyPair 不存在，需要重新握手");
+        }
+        // 官方收到数据侧"最后一分钟握手"（receive.c:224-247 keep_key_fresh）：发起方会话龄
+        // 超 165s 且未发过 → 一次性重握手，避免会话在 REJECT_AFTER_TIME 处突然全断
+        if (decryptedRealData && decryptedPeer && decryptedPeer->consumeLastminuteHandshake()) {
+            LOG_INFO("Peer %{public}zu 会话临近 REJECT_AFTER_TIME，发送最后一分钟握手", decryptedPeer->getIndex());
+            sendInitiation(decryptedPeer);
         }
         if (result.empty()) {
             LOG_SOCKET("接收到心跳包");
@@ -1015,7 +1078,12 @@ namespace WireGuard {
         }
     }
 
-    void Device::sendInitiation(const std::shared_ptr<Peer> &peer, const bool &force) {
+    void Device::sendInitiation(const std::shared_ptr<Peer> &peer, const bool &force, const bool &isRetry) {
+        // 官方 send_queued_handshake_initiation（send.c:55-58）：非重传触发时清尝试计数，
+        // 让重传放弃窗口重新开始（重传触发的重发不清，累计到放弃）
+        if (!isRetry) {
+            peer->resetHandshakeAttempts();
+        }
         // 角色切换（setIAmInitiator）在 socket.write 成功之后才做，见函数末尾：
         // 限频、空端点、发送失败三条路径都没有真正发出握手包，不得改变对端角色
         // 配置 peer 索引
@@ -1138,6 +1206,12 @@ namespace WireGuard {
             socket.write(message.data(), message.size(), endpoint);
             peer->addTxBytes(message.size());
             _consecutiveSendFailures.store(0, std::memory_order_release);
+            // 官方事件钩子（timers.c data_sent/any_sent）：真实数据武装 15s 新握手定时器，心跳清被动心跳
+            if (len > 0) {
+                peer->onRealDataSent();
+            } else {
+                peer->onKeepaliveSent();
+            }
             // 发送数据流日志
             printStreamLog(peer, MessageType::DATA, StreamLog::SEND, message.size());
         } catch (const std::exception &e) {
@@ -1148,7 +1222,8 @@ namespace WireGuard {
     }
 
 
-    void Device::sendStagedPackets(const std::shared_ptr<Peer> &peer) const {
+    bool Device::sendStagedPackets(const std::shared_ptr<Peer> &peer) const {
+        bool sentAny = false;
         try {
             // 消费所有 待发送的数据包
             auto packets = peer->consumeStagedPackets();
@@ -1160,12 +1235,16 @@ namespace WireGuard {
                 socket.write(msg.data(), msg.size(), peer->getEndpoint());
                 // 发送数据流日志
                 printStreamLog(peer, MessageType::DATA, StreamLog::SEND, msg.size());
+                // 官方 create_data_done（send.c:245-260）：真实数据发出 → 武装 15s 新握手定时器
+                peer->onRealDataSent();
+                sentAny = true;
                 packets.pop();
             }
         } catch (const std::exception &e) {
             // 这里就不重复握手了，如果异常表示之前握手逻辑还是有问题
             noteSendFailure(e);
         }
+        return sentAny;
     }
 
 
@@ -1420,31 +1499,67 @@ namespace WireGuard {
         return changed;
     }
 
-    void Device::checkPeerStale(const std::shared_ptr<Peer> &peer) {
-        const auto now = Clock::now();
-        const auto staleIt = _staleReportTimes.find(peer->getIndex());
-        const TimePoint lastAction = staleIt == _staleReportTimes.end() ? TimePoint{} : staleIt->second;
-        switch (Tools::judgePeerStale(now, peer->lastInboundActivity(), peer->lastOutboundActivity(), lastAction)) {
-            case Tools::StaleVerdict::Healthy:
-                // 有入站，链路健康：清除节流标记，下次失联可立即处置
-                _staleReportTimes.erase(peer->getIndex());
-                return;
-            case Tools::StaleVerdict::NotArmed:
-            case Tools::StaleVerdict::Throttled:
-                return;
-            case Tools::StaleVerdict::Stale:
-                break;
+    void Device::applyOfficialTimers(const std::shared_ptr<Peer> &peer) {
+        // 官方 zero_key_material（timers.c:105-133）：540s 无新密钥交换 → 清零密钥材料。
+        // 清零后 isCanSendData()==false，由持久心跳发送门/下一次数据/启动探测发起新握手
+        if (peer->zeroKeyDueReached()) {
+            peer->zeroKeyMaterial();
+            LOG_WARN("Peer %{public}zu 会话密钥超过 540s 未更新，按官方规则清零（等待新握手）", peer->getIndex());
         }
-        _staleReportTimes[peer->getIndex()] = now;
-        LOG_WARN("Peer %{public}zu 外发活跃但超过120s无入站，在原socket上重新握手", peer->getIndex());
-        // 判死只重新握手，不换socket、不拆VPN：本端端口保持稳定（对端可凭原端点被动连入），
-        // 系统VPN/路由不受影响。握手应答到达即恢复健康。
-        // 非强制发起：遵守5s限频与在途拦截，刚发过握手（含心跳线程的重试）则本次跳过
-        try {
+
+        const auto outcome = Tools::advanceOfficialTimers(peer->timersSnapshot(), Clock::now());
+        if (outcome.actions == Tools::OT_NONE) {
+            return;
+        }
+        peer->applyTimersState(outcome.next);
+
+        if (outcome.actions & Tools::OT_GIVE_UP) {
+            // 官方 give-up（timers.c:46-62）：停止重传、清排队包、武装 540s 清零。
+            // 重试由下一次非重传触发重新开始（新数据/持久心跳 keep_key_fresh/15s 规则）
+            LOG_WARN("Peer %{public}zu 握手重传超过官方上限仍无应答，放弃本轮（清排队包，等待新外发重新触发）",
+                     peer->getIndex());
+            peer->onRetransmitGiveUp();
+        }
+        if (outcome.actions & Tools::OT_RETRANSMIT) {
+            // 官方 retransmit（timers.c:63-76）：重传握手（重传触发，不清尝试计数）
+            try {
+                sendInitiation(peer, false, true);
+            } catch (const std::exception &e) {
+                LOG_WARN("Peer %{public}zu 握手重传未发出（稍后重试）：%{public}s", peer->getIndex(), e.what());
+            }
+        }
+        if (outcome.actions & Tools::OT_NEW_HANDSHAKE) {
+            // 官方 new_handshake（timers.c:91-103）：发出数据后 15s 无任何认证回包 → 新握手
+            LOG_WARN("Peer %{public}zu 已发出数据但超过 15s 无回包，按官方规则重新握手", peer->getIndex());
+            try {
+                sendInitiation(peer);
+            } catch (const std::exception &e) {
+                LOG_WARN("Peer %{public}zu 15s 规则握手未发出（稍后重试）：%{public}s", peer->getIndex(), e.what());
+            }
+        }
+        if (outcome.actions & Tools::OT_PASSIVE_KEEPALIVE) {
+            // 官方 passive keepalive（timers.c:79-89）：收到数据 10s 未回包 → 发空包（含 180s 发送门）
+            try {
+                sendKeepaliveGuarded(peer);
+            } catch (const std::exception &e) {
+                LOG_WARN("Peer %{public}zu 被动心跳发送失败：%{public}s", peer->getIndex(), e.what());
+            }
+        }
+    }
+
+    void Device::sendKeepaliveGuarded(const std::shared_ptr<Peer> &peer) {
+        // 官方 staged 发送门（send.c:386-391）：无会话/发送失效/会话龄超 REJECT_AFTER_TIME(180s)
+        // → 不再发心跳，直接重握手（启动探测/持久心跳驱动的无会话连接也走这条）
+        if (peer->keepaliveSendRejected()) {
             sendInitiation(peer);
-        } catch (const std::exception &e) {
-            // 一般是创建太频繁/握手正在发出，心跳线程稍后自然重试
-            LOG_WARN("Peer %{public}zu 重新握手未发出（心跳线程稍后自然重试）：%{public}s", peer->getIndex(), e.what());
+            return;
+        }
+        encryptPacketAndSendSocket(peer, nullptr, 0); // 心跳包（成功后内部清被动心跳计时）
+        // 官方 keep_key_fresh（send.c:130-143）：发出心跳后，计数超限或发起方会话龄超
+        // REKEY_AFTER_TIME(120s) → 重握手。keepalive>0 的空闲隧道在服务端重启后靠这条
+        // 自动重连——官方 Android 客户端同款机制
+        if (peer->keepaliveKeepFreshDue()) {
+            sendInitiation(peer);
         }
     }
 

@@ -62,6 +62,12 @@ namespace WireGuard {
     constexpr uint64_t REKEY_AFTER_TIME = 120000000000ULL; // 120 秒
     constexpr uint64_t REJECT_AFTER_TIME = 180000000000ULL; // 180 秒
     constexpr uint64_t KEEPALIVE_TIMEOUT = 10000000000ULL; // 10 秒
+    // 官方握手维护定时器补充常量（内核 drivers/net/wireguard/messages.h enum limits + timers.c）
+    constexpr uint64_t REJECT_AFTER_TIME_X3 = REJECT_AFTER_TIME * 3; // 540 秒：官方 zero_key_material 密钥清零
+    constexpr uint64_t REJECT_AFTER_KEEPALIVE =
+        REJECT_AFTER_TIME - KEEPALIVE_TIMEOUT - REKEY_TIMEOUT; // 165 秒：官方收到数据侧"最后一分钟握手"阈值
+    constexpr int MAX_TIMER_HANDSHAKES = 18; // 90 / REKEY_TIMEOUT：官方握手重传放弃阈值
+    constexpr int REKEY_TIMEOUT_JITTER_MAX_MS = 333; // 官方握手定时器随机抖动上限（内核 HZ/3）
 
     /**
      * 消息类型
