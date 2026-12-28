@@ -277,12 +277,18 @@ namespace WireGuard {
 
     constexpr uint8_t IPv4HeaderLen = 20;
     constexpr uint8_t IPv4offsetTotalLength = 2;
+    constexpr uint8_t IPv4offsetProtocol = 9;
     constexpr uint8_t IPv4offsetSrc = 12;
     constexpr uint8_t IPv4offsetDst = IPv4offsetSrc + 4;
 
+    constexpr uint8_t IPv6offsetNextHeader = 6;
     constexpr uint8_t IPv6offsetPayloadLength = 4;
     constexpr uint8_t IPv6offsetSrc = 8;
     constexpr uint8_t IPv6offsetDst = IPv6offsetSrc + 16;
+
+    // 传输层协议号（readPacketEndpoint 解析端口用）
+    constexpr uint8_t TransProtoTcp = 6;
+    constexpr uint8_t TransProtoUdp = 17;
 
     /**
      * 数据包头，用于获取请求地址和源地址ip
