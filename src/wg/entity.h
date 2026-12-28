@@ -176,6 +176,14 @@ namespace WireGuard {
     using Clock = std::chrono::system_clock;
     using TimePoint = Clock::time_point;
 
+    /** 官方定时器到期时刻构造：TimePoint 与纳秒时长直接混算会产生更细粒度的
+     *  time_point 模板类型（NDK libc++ 的 system_clock::duration 为微秒），无法赋回
+     *  TimePoint；统一经此收口并显式落到 Clock::duration（≤1µs 截断，无影响） */
+    template<typename Rep, typename Period>
+    inline TimePoint timePointAfter(const TimePoint &from, const std::chrono::duration<Rep, Period> &dur) {
+        return from + std::chrono::duration_cast<Clock::duration>(dur);
+    }
+
     struct Key32Hash {
         size_t operator()(const std::array<uint8_t, 32> &arr) const {
             size_t result = 0;
